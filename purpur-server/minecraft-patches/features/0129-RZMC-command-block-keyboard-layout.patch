@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 20:13:05 +0500
+Subject: [PATCH] BugFix v0.95: Support command blocks and preserve structured
+ literals
+
+
+diff --git a/net/minecraft/world/level/BaseCommandBlock.java b/net/minecraft/world/level/BaseCommandBlock.java
+index e730265..5ef5bd9 100644
+--- a/net/minecraft/world/level/BaseCommandBlock.java
++++ b/net/minecraft/world/level/BaseCommandBlock.java
+@@ -114,7 +114,9 @@ public abstract class BaseCommandBlock {
+                         }
+                     });
+                     // Paper start - ServerCommandEvent
+-                    org.bukkit.event.server.ServerCommandEvent event = new org.bukkit.event.server.ServerCommandEvent(commandSourceStack.getBukkitSender(), net.minecraft.commands.Commands.trimOptionalPrefix(this.command));
++                    String correctedCommand = org.purpurmc.purpur.command.CommandKeyboardLayout.correct(net.minecraft.commands.Commands.trimOptionalPrefix(this.command),
++                        label -> level.getServer().getCommands().getDispatcher().getRoot().getChild(label) != null);
++                    org.bukkit.event.server.ServerCommandEvent event = new org.bukkit.event.server.ServerCommandEvent(commandSourceStack.getBukkitSender(), correctedCommand);
+                     if (!event.callEvent()) {
+                         return true;
+                     }

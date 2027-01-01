@@ -21,18 +21,24 @@ public final class CommandKeyboardLayout {
         return command.substring(0, start) + translated + translate(command.substring(end), true);
     }
 
-    private static String translate(String text, boolean preserveQuotes) {
+    private static String translate(String text, boolean preserveLiteral) {
         StringBuilder corrected = new StringBuilder(text.length());
-        boolean quoted = false, escaped = false;
+        char quote = 0;
+        boolean escaped = false;
+        int nested = 0;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            if (preserveQuotes && quoted && escaped) {
-                escaped = false;
-            } else if (preserveQuotes && quoted && c == '\\') {
-                escaped = true;
-            } else if (preserveQuotes && c == '"') {
-                quoted = !quoted;
-            } else if (!quoted) {
+            if (preserveLiteral && quote != 0) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == quote) quote = 0;
+            } else if (preserveLiteral && (c == '"' || c == '\'')) {
+                quote = c;
+            } else if (preserveLiteral && (c == '{' || c == '[')) {
+                nested++;
+            } else if (preserveLiteral && (c == '}' || c == ']') && nested > 0) {
+                nested--;
+            } else if (nested == 0) {
                 int index = RU.indexOf(c);
                 if (index >= 0) c = EN.charAt(index);
             }
