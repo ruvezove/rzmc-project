@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 19:18:40 +0500
+Subject: [PATCH] BugFix v0.90: Separate player generation and chunk delivery
+ controls
+
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+index 45c9274..7d8e519 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+@@ -342,6 +342,7 @@ public final class RegionizedPlayerChunkLoader {
+         private int lastSentSimulationDistance = Integer.MIN_VALUE;
+ 
+         private boolean canGenerateChunks = true;
++        private boolean rzmcCanSendChunks = true;
+ 
+         private final ArrayDeque<ChunkHolderManager.TicketOperation<?, ?>> delayedTicketOps = new ArrayDeque<>();
+         private final LongOpenHashSet sentChunks = new LongOpenHashSet();
+@@ -577,7 +578,8 @@ public final class RegionizedPlayerChunkLoader {
+         }
+ 
+         private boolean canPlayerGenerateChunks() {
+-            return !this.player.isSpectator() || this.world.getGameRules().get(GameRules.SPECTATORS_GENERATE_CHUNKS);
++            return org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled
++                && (!this.player.isSpectator() || this.world.getGameRules().get(GameRules.SPECTATORS_GENERATE_CHUNKS));
+         }
+ 
+         private double getMaxChunkLoadRate() {
+@@ -629,7 +631,7 @@ public final class RegionizedPlayerChunkLoader {
+         private boolean wantChunkSent(final int chunkX, final int chunkZ) {
+             final int dx = this.lastChunkX - chunkX;
+             final int dz = this.lastChunkZ - chunkZ;
+-            return (Math.max(Math.abs(dx), Math.abs(dz)) <= (this.lastSendDistance + 1)) && wantChunkLoaded(
++            return this.rzmcCanSendChunks && (Math.max(Math.abs(dx), Math.abs(dz)) <= (this.lastSendDistance + 1)) && wantChunkLoaded(
+                 this.lastChunkX, this.lastChunkZ, chunkX, chunkZ, this.lastSendDistance
+             );
+         }
+@@ -781,6 +783,10 @@ public final class RegionizedPlayerChunkLoader {
+                 final int chunkX = CoordinateUtils.getChunkX(chunkKey);
+                 final int chunkZ = CoordinateUtils.getChunkZ(chunkKey);
+                 final ChunkAccess chunk = ((ChunkSystemLevel)this.world).moonrise$getAnyChunkIfLoaded(chunkX, chunkZ);
++                if (!this.canGenerateChunks && !this.isLoadedChunkGeneratable(chunk)) {
++                    this.genQueue.dequeueLong();
++                    continue;
++                }
+                 if (chunk.getPersistedStatus() != ChunkStatus.FULL) {
+                     // only rate limit actual generations
+                     if ((ratedGensThisTick + 1L) > maxGensThisTick) {
+@@ -910,6 +916,9 @@ public final class RegionizedPlayerChunkLoader {
+         }
+ 
+         private boolean isLoadedChunkGeneratable(final ChunkAccess chunkAccess) {
++            if (!org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled) {
++                return chunkAccess != null && chunkAccess.getPersistedStatus() == ChunkStatus.FULL;
++            }
+             final BelowZeroRetrogen belowZeroRetrogen;
+             // see PortalForcer#findPortalAround
+             return chunkAccess != null && (
+@@ -938,6 +947,7 @@ public final class RegionizedPlayerChunkLoader {
+ 
+             final ChunkPos playerPos = this.player.chunkPosition();
+             final boolean canGenerateChunks = this.canPlayerGenerateChunks();
++            final boolean canSendChunks = org.purpurmc.purpur.RzmcConfig.rzmcChunkLoadingEnabled;
+             final int currentChunkX = playerPos.x();
+             final int currentChunkZ = playerPos.z();
+ 
+@@ -956,6 +966,7 @@ public final class RegionizedPlayerChunkLoader {
+ 
+                     // can we still generate chunks?
+                     && this.canGenerateChunks == canGenerateChunks
++                    && this.rzmcCanSendChunks == canSendChunks
+             ) {
+                 // nothing we care about changed, so we're not re-calculating
+                 return;
+@@ -991,6 +1002,7 @@ public final class RegionizedPlayerChunkLoader {
+             this.lastLoadDistance = loadViewDistance;
+             this.lastTickDistance = tickViewDistance;
+             this.canGenerateChunks = canGenerateChunks;
++            this.rzmcCanSendChunks = canSendChunks;
+ 
+             // +1 since we need to load chunks +1 around the load view distance...
+             final long[] toIterate = ParallelSearchRadiusIteration.getEuclideanIteration(loadViewDistance + 1);
+@@ -1041,7 +1053,7 @@ public final class RegionizedPlayerChunkLoader {
+                         break;
+                     }
+                     case CHUNK_TICKET_STAGE_GENERATED: {
+-                        if (sendChunk && !sentChunk) {
++                        if (canSendChunks && sendChunk && !sentChunk) {
+                             this.sendQueue.enqueue(chunk);
+                         }
+                         if (squareDistance <= tickViewDistance) {
+@@ -1050,7 +1062,7 @@ public final class RegionizedPlayerChunkLoader {
+                         break;
+                     }
+                     case CHUNK_TICKET_STAGE_TICK: {
+-                        if (sendChunk && !sentChunk) {
++                        if (canSendChunks && sendChunk && !sentChunk) {
+                             this.sendQueue.enqueue(chunk);
+                         }
+                         break;
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index c1aa9c8..78efcb8 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1612,6 +1612,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (tpEvent.isCancelled()) {
+             return null;
+         }
++        if (!org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled
++            && !newExit.getWorld().isChunkGenerated(newExit.getBlockX() >> 4, newExit.getBlockZ() >> 4)) {
++            this.sendSystemMessage(Component.literal("Генерация новых чанков отключена."));
++            return null;
++        }
+         if (!newExit.equals(exit)) {
+             newLevel = ((org.bukkit.craftbukkit.CraftWorld) newExit.getWorld()).getHandle();
+             transition = transition.withChangedLocation(newExit).withVelocity(Vec3.ZERO).withRelatives(Set.of());
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index f3be5a1..33ef7ab 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -668,7 +668,7 @@ public class ServerGamePacketListenerImpl
+                 speed *= 2f; // TODO: Get the speed of the vehicle instead of the player
+ 
+                 // Paper start - Prevent moving into unloaded chunks
+-                if (this.player.level().paperConfig().chunks.preventMovingIntoUnloadedChunks && (
++                if ((!org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled || this.player.level().paperConfig().chunks.preventMovingIntoUnloadedChunks) && (
+                     !level.areChunksLoadedForMove(this.player.getBoundingBox().expandTowards(new Vec3(targetX, targetY, targetZ).subtract(this.player.position()))) ||
+                         !level.areChunksLoadedForMove(vehicle.getBoundingBox().expandTowards(new Vec3(targetX, targetY, targetZ).subtract(vehicle.position())))
+                 )) {
+@@ -1671,11 +1671,11 @@ public class ServerGamePacketListenerImpl
+                         speed = this.player.getAbilities().getWalkingSpeed() * 10f;
+                     }
+                     // Paper start - Prevent moving into unloaded chunks
+-                    if (this.player.level().paperConfig().chunks.preventMovingIntoUnloadedChunks && (this.player.getX() != targetX || this.player.getZ() != targetZ) && !level.areChunksLoadedForMove(this.player.getBoundingBox().expandTowards(new Vec3(targetX, targetY, targetZ).subtract(this.player.position())))) {
++                    if ((!org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled || this.player.level().paperConfig().chunks.preventMovingIntoUnloadedChunks) && (this.player.getX() != targetX || this.player.getZ() != targetZ) && !level.areChunksLoadedForMove(this.player.getBoundingBox().expandTowards(new Vec3(targetX, targetY, targetZ).subtract(this.player.position())))) {
+                         // Paper start - Add fail move event
+                         io.papermc.paper.event.player.PlayerFailMoveEvent event = fireFailMove(io.papermc.paper.event.player.PlayerFailMoveEvent.FailReason.MOVED_INTO_UNLOADED_CHUNK,
+                             targetX, targetY, targetZ, targetYRot, targetXRot, false);
+-                        if (!event.isAllowed()) {
++                        if (!org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled || !event.isAllowed()) {
+                             this.internalTeleport(PositionMoveRotation.of(this.player), Collections.emptySet());
+                             return;
+                         }
+@@ -2047,6 +2047,12 @@ public class ServerGamePacketListenerImpl
+             destination = new PositionMoveRotation(CraftLocation.toVec3(to), Vec3.ZERO, to.getYaw(), to.getPitch());
+         }
+ 
++        if (!org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled && !event.isCancelled()
++            && (from.getBlockX() >> 4 != to.getBlockX() >> 4 || from.getBlockZ() >> 4 != to.getBlockZ() >> 4)
++            && !this.player.level().getWorld().isChunkGenerated(to.getBlockX() >> 4, to.getBlockZ() >> 4)) {
++            this.player.sendSystemMessage(Component.literal("Генерация новых чанков отключена."));
++            return false;
++        }
+         this.internalTeleport(destination, relatives);
+         return !event.isCancelled(); // CraftBukkit - Return event status
+     }
