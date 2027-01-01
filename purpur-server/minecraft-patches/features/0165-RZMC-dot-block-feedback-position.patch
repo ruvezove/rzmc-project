@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:36:32 +0500
+Subject: [PATCH] RZMC v1.30: Correct ordinary block feedback positions
+
+---
+ net/minecraft/world/item/FlintAndSteelItem.java | 2 +-
+ net/minecraft/world/item/HoneycombItem.java     | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/net/minecraft/world/item/FlintAndSteelItem.java b/net/minecraft/world/item/FlintAndSteelItem.java
+index 39b43b8..8cba3ae 100644
+--- a/net/minecraft/world/item/FlintAndSteelItem.java
++++ b/net/minecraft/world/item/FlintAndSteelItem.java
+@@ -41,7 +41,7 @@ public class FlintAndSteelItem extends Item {
+                 level.playSound(player, relativePos, SoundEvents.FLINTANDSTEEL_USE, SoundSource.BLOCKS, 1.0F, level.getRandom().nextFloat() * 0.4F + 0.8F);
+                 BlockState fireState = BaseFireBlock.getState(level, relativePos);
+                 level.setBlock(relativePos, fireState, Block.UPDATE_ALL_IMMEDIATE);
+-                level.gameEvent(player, GameEvent.BLOCK_PLACE, pos);
++                level.gameEvent(player, GameEvent.BLOCK_PLACE, relativePos); // RZMC - report actual fire position
+                 ItemStack itemStack = context.getItemInHand();
+                 if (player instanceof ServerPlayer serverPlayer) {
+                     CriteriaTriggers.PLACED_BLOCK.trigger(serverPlayer, relativePos, itemStack);
+diff --git a/net/minecraft/world/item/HoneycombItem.java b/net/minecraft/world/item/HoneycombItem.java
+index 8de5df3..40a36c9 100644
+--- a/net/minecraft/world/item/HoneycombItem.java
++++ b/net/minecraft/world/item/HoneycombItem.java
+@@ -94,7 +94,7 @@ public class HoneycombItem extends Item implements SignApplicator {
+                 BlockPos neighborPos = ChestBlock.getConnectedBlockPos(pos, oldState);
+                 level.gameEvent(GameEvent.BLOCK_CHANGE, neighborPos, GameEvent.Context.of(player, level.getBlockState(neighborPos)));
+                 level.levelEvent(player, LevelEvent.PARTICLES_WAX_ON, neighborPos, 0);
+-                level.playSound(player, pos, SoundEvents.HONEYCOMB_WAX_ON, SoundSource.BLOCKS, 1.0F, 1.0F);
++                level.playSound(player, neighborPos, SoundEvents.HONEYCOMB_WAX_ON, SoundSource.BLOCKS, 1.0F, 1.0F); // RZMC - second half sound position
+             }
+ 
+             return InteractionResult.SUCCESS;
