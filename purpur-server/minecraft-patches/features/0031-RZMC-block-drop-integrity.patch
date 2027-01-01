@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:51:35 +0500
+Subject: [PATCH] RZMC v0.10: Keep item drops consistent with accepted block
+ changes
+
+Backport reference: https://github.com/PaperMC/Paper/commit/b7147929
+
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index 7f8d25e..db5bbe0 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -388,8 +388,12 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                 level.captureTreeGeneration = isBonemeal;
+             }
+ 
++            final List<net.minecraft.world.entity.item.ItemEntity> previousCapturedDrops = level.captureDrops;
++            level.captureDrops = new java.util.ArrayList<>();
++
+             List<org.bukkit.craftbukkit.block.CraftBlockState> capturedBlockStates;
+             List<net.minecraft.world.level.block.entity.BlockEntity> capturedBlockEntities;
++            List<net.minecraft.world.entity.item.ItemEntity> capturedDrops;
+             org.bukkit.TreeType treeType;
+             InteractionResult result;
+             try {
+@@ -397,6 +401,8 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+             } finally {
+                 level.captureBlockStates = false;
+                 level.captureTreeGeneration = false;
++                capturedDrops = level.captureDrops;
++                level.captureDrops = previousCapturedDrops;
+ 
+                 capturedBlockStates = new java.util.ArrayList<>(level.capturedBlockStates.values());
+                 level.capturedBlockStates.clear();
+@@ -436,6 +442,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                         snapshot.place(snapshot.getFlags());
+                         level.checkCapturedTreeStateForObserverNotify(pos, snapshot); // Paper - notify observers even if grow failed
+                     }
++                    capturedDrops.forEach(level::addFreshEntity);
+                     player.awardStat(Stats.ITEM_USED.get(usedItem)); // SPIGOT-7236 - award stat
+                 }
+                 return result;
+@@ -469,6 +476,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                     for (net.minecraft.world.level.block.entity.BlockEntity blockEntity : capturedBlockEntities) {
+                         level.setBlockEntity(blockEntity);
+                     }
++                    capturedDrops.forEach(level::addFreshEntity);
+ 
+                     for (org.bukkit.craftbukkit.block.CraftBlockState snapshot : capturedBlockStates) {
+                         net.minecraft.world.level.block.state.BlockState oldBlock = snapshot.getHandle();
+@@ -516,6 +524,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                 return result;
+                 // CraftBukkit end
+             } else {
++                capturedDrops.forEach(level::addFreshEntity);
+                 return result;
+             }
+         }
