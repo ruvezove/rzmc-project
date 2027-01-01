@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 02:00:42 +0500
+Subject: [PATCH] BugFix: Reconcile ordinary mining, interaction and menu
+ states
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 401564e..c853c1f 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -75,7 +75,11 @@ public class ServerPlayerGameMode {
+     private ItemStack rzmcMiningTool = ItemStack.EMPTY;
+ 
+     private void rzmcResetMining() {
+-        if (this.isDestroyingBlock || this.hasDelayedDestroy) {
++        this.rzmcResetMining(true);
++    }
++
++    private void rzmcResetMining(boolean clearProgress) {
++        if (clearProgress && (this.isDestroyingBlock || this.hasDelayedDestroy)) {
+             BlockPos target = this.hasDelayedDestroy ? this.delayedDestroyPos : this.destroyPos;
+             if (this.level.getBlockStateIfLoaded(target) != null) this.level.destroyBlockProgress(this.player.getId(), target, -1);
+         }
+@@ -417,7 +421,12 @@ public class ServerPlayerGameMode {
+     }
+ 
+     private void abortDestroyBlock(final BlockPos pos, final int sequence) {
+-        if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) this.rzmcResetMining();
++        if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) {
++            // The native abort below clears the requested and previous ordinary target.
++            BlockPos target = this.hasDelayedDestroy ? this.delayedDestroyPos : this.destroyPos;
++            boolean nativeClears = target.equals(pos) || (!BlockPos.ZERO.equals(this.destroyPos) && target.equals(this.destroyPos));
++            this.rzmcResetMining(!nativeClears);
++        }
+         this.isDestroyingBlock = false;
+         // Paper start - Don't allow digging into unloaded chunks
+         if (!Objects.equals(this.destroyPos, pos) && !BlockPos.ZERO.equals(this.destroyPos)) { // Paper
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index ad720b0..3cc8c6d 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -449,6 +449,7 @@ public class ServerGamePacketListenerImpl
+                 this.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
+                     packet.containerId(), packet.stateId(), i, packet.items().get(i)));
+             }
++            this.send(new net.minecraft.network.protocol.game.ClientboundSetCursorItemPacket(this.player.containerMenu.getCarried().copy()));
+         });
+     }
+ 
+@@ -2381,16 +2382,6 @@ public class ServerGamePacketListenerImpl
+                                     CriteriaTriggers.ANY_BLOCK_USE.trigger(this.player, blockHit.getBlockPos(), itemStack);
+                                 }
+ 
+-                                if (direction == Direction.UP
+-                                    && !interactionResult.consumesAction()
+-                                    && pos.getY() >= maxY
+-                                    && wasBlockPlacementAttempt(this.player, itemStack)) {
+-                                    this.player.sendBuildLimitMessage(true, maxY);
+-                                } else if (interactionResult instanceof InteractionResult.Success success && success.shouldSwing() && !this.player.gameMode.interactResult) { // Paper - Call interact event
+-                                    this.player
+-                                        .swingAndResetAttackStrength(hand, swingAnimation, success.swingSource() != InteractionResult.SwingSource.PREDICTED);
+-                                }
+-
+                                 if (!interactionResult.consumesAction() && wasBlockPlacementAttempt(this.player, itemStack)) {
+                                     if (direction == Direction.UP && pos.getY() >= maxY) {
+                                         this.player.sendBuildLimitMessage(true, maxY);
