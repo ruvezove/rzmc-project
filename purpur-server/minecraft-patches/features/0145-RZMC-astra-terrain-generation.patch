@@ -1,0 +1,209 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:49:34 +0500
+Subject: [PATCH] RZMC v1.07: Terrain generation and block predicates
+
+
+diff --git a/net/minecraft/world/level/biome/Biome.java b/net/minecraft/world/level/biome/Biome.java
+index 63d05be..89be00a 100644
+--- a/net/minecraft/world/level/biome/Biome.java
++++ b/net/minecraft/world/level/biome/Biome.java
+@@ -136,7 +136,10 @@ public final class Biome {
+ 
+         if (level.isInsideBuildHeight(pos.getY()) && level.getBrightness(LightLayer.BLOCK, pos) < 10) {
+             BlockState blockState = level.getBlockState(pos);
+-            FluidState fluidState = level.getFluidState(pos);
++            // Captured tree writes may expose a pending block state over an older fluid.
++            boolean sharedState = level instanceof net.minecraft.server.level.WorldGenRegion
++                || level instanceof net.minecraft.server.level.ServerLevel serverLevel && !serverLevel.captureTreeGeneration;
++            FluidState fluidState = sharedState ? blockState.getFluidState() : level.getFluidState(pos);
+             if (fluidState.is(Fluids.WATER) && blockState.getBlock() instanceof LiquidBlock) {
+                 if (!checkNeighbors) {
+                     return true;
+diff --git a/net/minecraft/world/level/block/FenceBlock.java b/net/minecraft/world/level/block/FenceBlock.java
+index a553667..d879e58 100644
+--- a/net/minecraft/world/level/block/FenceBlock.java
++++ b/net/minecraft/world/level/block/FenceBlock.java
+@@ -50,10 +50,9 @@ public class FenceBlock extends CrossCollisionBlock {
+     }
+ 
+     public boolean connectsTo(final BlockState state, final boolean faceSolid, final Direction direction) {
+-        Block block = state.getBlock();
+-        boolean sameFence = this.isSameFence(state);
+-        boolean gate = block instanceof FenceGateBlock && FenceGateBlock.connectsToDirection(state, direction);
+-        return !isExceptionForConnection(state) && faceSolid || sameFence || gate;
++        return faceSolid && !isExceptionForConnection(state)
++            || this.isSameFence(state)
++            || state.getBlock() instanceof FenceGateBlock && FenceGateBlock.connectsToDirection(state, direction);
+     }
+ 
+     private boolean isSameFence(final BlockState state) {
+diff --git a/net/minecraft/world/level/block/GrassBlock.java b/net/minecraft/world/level/block/GrassBlock.java
+index 864c86c..a68edab 100644
+--- a/net/minecraft/world/level/block/GrassBlock.java
++++ b/net/minecraft/world/level/block/GrassBlock.java
+@@ -39,6 +39,9 @@ public class GrassBlock extends SpreadingSnowyBlock implements BonemealableBlock
+     @Override
+     public void performBonemeal(final ServerLevel level, final RandomSource random, final BlockPos pos, final BlockState state, final BonemealSource source) {
+         BlockPos above = pos.above();
++        Optional<Holder.Reference<PlacedFeature>> grassFeature = level.registryAccess()
++            .lookupOrThrow(Registries.PLACED_FEATURE)
++            .get(VegetationPlacements.GRASS_BONEMEAL);
+ 
+         label24:
+         for (int attempt = 0; attempt < 128; attempt++) {
+@@ -55,15 +58,15 @@ public class GrassBlock extends SpreadingSnowyBlock implements BonemealableBlock
+                 }
+             }
+ 
+-            placeBonemealEffect(level, random, testPos, source);
++            placeBonemealEffect(level, random, testPos, source, grassFeature);
+         }
+     }
+ 
+-    private static void placeBonemealEffect(final ServerLevel level, final RandomSource random, final BlockPos testPos, final BonemealSource source) {
++    private static void placeBonemealEffect(
++        final ServerLevel level, final RandomSource random, final BlockPos testPos, final BonemealSource source,
++        final Optional<Holder.Reference<PlacedFeature>> grassFeature
++    ) {
+         BlockState grass = Blocks.SHORT_GRASS.defaultBlockState();
+-        Optional<Holder.Reference<PlacedFeature>> grassFeature = level.registryAccess()
+-            .lookupOrThrow(Registries.PLACED_FEATURE)
+-            .get(VegetationPlacements.GRASS_BONEMEAL);
+         BlockState testState = level.getBlockState(testPos);
+         if (testState.is(grass.getBlock()) && random.nextFloat() < 0.1F) {
+             BonemealableBlock bonemealableBlock = (BonemealableBlock)grass.getBlock();
+diff --git a/net/minecraft/world/level/levelgen/blockpredicates/HeightRangePredicate.java b/net/minecraft/world/level/levelgen/blockpredicates/HeightRangePredicate.java
+index 7addf0f..76df52e 100644
+--- a/net/minecraft/world/level/levelgen/blockpredicates/HeightRangePredicate.java
++++ b/net/minecraft/world/level/levelgen/blockpredicates/HeightRangePredicate.java
+@@ -4,6 +4,7 @@ import com.mojang.serialization.MapCodec;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.world.level.LevelAccessor;
++import net.minecraft.world.level.WorldGenLevel;
+ import net.minecraft.world.level.levelgen.VerticalAnchor;
+ import net.minecraft.world.level.levelgen.WorldGenerationContext;
+ 
+@@ -23,6 +24,18 @@ public record HeightRangePredicate(VerticalAnchor minInclusive, VerticalAnchor m
+ 
+     @Override
+     public boolean test(final LevelAccessor level, final BlockPos pos) {
++        if (this.minInclusive instanceof VerticalAnchor.AboveBottom bottom
++            && this.maxInclusive instanceof VerticalAnchor.RelativeToSeaLevel sea
++            && level instanceof WorldGenLevel world) {
++            // Basalt columns. Match WorldGenerationContext.of without retaining a generator or level.
++            var generator = world.getLevel().getChunkSource().getGenerator();
++            int min = Math.max(level.getMinY(), generator.getMinY()) + bottom.offset();
++            int max = generator.getSeaLevel() + sea.offset();
++            return pos.getY() >= min && pos.getY() <= max;
++        }
++        if (this.minInclusive instanceof VerticalAnchor.Absolute min && this.maxInclusive instanceof VerticalAnchor.Absolute max) {
++            return pos.getY() >= min.y() && pos.getY() <= max.y();
++        }
+         WorldGenerationContext context = WorldGenerationContext.of(level);
+         int min = this.minInclusive.resolveY(context);
+         int max = this.maxInclusive.resolveY(context);
+diff --git a/net/minecraft/world/level/levelgen/feature/FallenTreeFeature.java b/net/minecraft/world/level/levelgen/feature/FallenTreeFeature.java
+index 622c54b..c57d116 100644
+--- a/net/minecraft/world/level/levelgen/feature/FallenTreeFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/FallenTreeFeature.java
+@@ -109,9 +109,10 @@ public record FallenTreeFeature(
+         final WorldGenLevel level, final RandomSource random, final int logLength, final BlockPos.MutableBlockPos logStartPos, final Direction direction
+     ) {
+         Set<BlockPos> fallenLog = new HashSet<>();
++        Function<BlockState, BlockState> orient = getSidewaysStateModifier(direction);
+ 
+         for (int i = 0; i < logLength; i++) {
+-            fallenLog.add(this.placeLogBlock(level, random, logStartPos, getSidewaysStateModifier(direction)));
++            fallenLog.add(this.placeLogBlock(level, random, logStartPos, orient));
+             logStartPos.move(direction);
+         }
+ 
+@@ -123,7 +124,8 @@ public record FallenTreeFeature(
+     }
+ 
+     private boolean isOverSolidGround(final LevelAccessor level, final BlockPos blockPos) {
+-        return level.getBlockState(blockPos.below()).isFaceSturdy(level, blockPos, Direction.UP);
++        BlockPos supportPos = blockPos.below();
++        return level.getBlockState(supportPos).isFaceSturdy(level, supportPos, Direction.UP);
+     }
+ 
+     private BlockPos placeLogBlock(
+diff --git a/net/minecraft/world/level/levelgen/feature/TreeFeature.java b/net/minecraft/world/level/levelgen/feature/TreeFeature.java
+index 92eaf1c..0977771 100644
+--- a/net/minecraft/world/level/levelgen/feature/TreeFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/TreeFeature.java
+@@ -49,6 +49,7 @@ public record TreeFeature(
+     boolean ignoreVines,
+     Holder<BlockStateProvider> belowTrunkProvider
+ ) implements Feature {
++    private static final Direction[] LEAF_DIRECTIONS = Direction.values();
+     public static final MapCodec<TreeFeature> CODEC = RecordCodecBuilder.mapCodec(
+         i -> i.group(
+                 BlockStateProvider.CODEC.fieldOf("trunk_provider").forGetter(TreeFeature::trunkProvider),
+@@ -200,13 +201,13 @@ public record TreeFeature(
+     ) {
+         DiscreteVoxelShape shape = new BitSetDiscreteVoxelShape(bounds.getXSpan(), bounds.getYSpan(), bounds.getZSpan());
+         int maxDistance = 7;
+-        List<Set<BlockPos>> toCheck = Lists.newArrayList();
++        List<Set<BlockPos>> toCheck = new java.util.ArrayList<>(7);
+ 
+         for (int i = 0; i < 7; i++) {
+             toCheck.add(Sets.newHashSet());
+         }
+ 
+-        for (BlockPos pos : Lists.newArrayList(Sets.union(decorationSet, rootPositions))) {
++        for (BlockPos pos : Sets.union(decorationSet, rootPositions)) {
+             if (bounds.isInside(pos)) {
+                 shape.fill(pos.getX() - bounds.minX(), pos.getY() - bounds.minY(), pos.getZ() - bounds.minZ());
+             }
+@@ -233,7 +234,7 @@ public record TreeFeature(
+ 
+                     shape.fill(pos.getX() - bounds.minX(), pos.getY() - bounds.minY(), pos.getZ() - bounds.minZ());
+ 
+-                    for (Direction direction : Direction.values()) {
++                    for (Direction direction : LEAF_DIRECTIONS) {
+                         neighborPos.setWithOffset(pos, direction);
+                         if (bounds.isInside(neighborPos)) {
+                             int xInShape = neighborPos.getX() - bounds.minX();
+diff --git a/net/minecraft/world/level/levelgen/feature/treedecorators/LeaveVineDecorator.java b/net/minecraft/world/level/levelgen/feature/treedecorators/LeaveVineDecorator.java
+index 0245c19..0fe590d 100644
+--- a/net/minecraft/world/level/levelgen/feature/treedecorators/LeaveVineDecorator.java
++++ b/net/minecraft/world/level/levelgen/feature/treedecorators/LeaveVineDecorator.java
+@@ -58,11 +58,12 @@ public class LeaveVineDecorator extends TreeDecorator {
+ 
+     private static void addHangingVine(BlockPos pos, final BooleanProperty direction, final TreeDecorator.Context context) {
+         context.placeVine(pos, direction);
+-        int maxDir = 4;
+-
+-        for (BlockPos var4 = pos.below(); context.isAir(var4) && maxDir > 0; maxDir--) {
+-            context.placeVine(var4, direction);
+-            var4 = var4.below();
++        for (int remaining = 4; remaining > 0; remaining--) {
++            pos = pos.below();
++            if (!context.isAir(pos)) {
++                break;
++            }
++            context.placeVine(pos, direction);
+         }
+     }
+ }
+diff --git a/net/minecraft/world/level/levelgen/structure/templatesystem/AxisAlignedLinearPosTest.java b/net/minecraft/world/level/levelgen/structure/templatesystem/AxisAlignedLinearPosTest.java
+index 1342fb1..de4455a 100644
+--- a/net/minecraft/world/level/levelgen/structure/templatesystem/AxisAlignedLinearPosTest.java
++++ b/net/minecraft/world/level/levelgen/structure/templatesystem/AxisAlignedLinearPosTest.java
+@@ -39,11 +39,8 @@ public class AxisAlignedLinearPosTest extends PosRuleTest {
+ 
+     @Override
+     public boolean test(final BlockPos inTemplatePos, final BlockPos worldPos, final BlockPos worldReference, final RandomSource random) {
+-        Direction direction = Direction.get(Direction.AxisDirection.POSITIVE, this.axis);
+-        float xd = Math.abs((worldPos.getX() - worldReference.getX()) * direction.getStepX());
+-        float yd = Math.abs((worldPos.getY() - worldReference.getY()) * direction.getStepY());
+-        float zd = Math.abs((worldPos.getZ() - worldReference.getZ()) * direction.getStepZ());
+-        int dist = (int)(xd + yd + zd);
++        // Retain float rounding for coordinates beyond the exact integer range.
++        int dist = (int)(float)Math.abs(worldPos.get(this.axis) - worldReference.get(this.axis));
+         float rnd = random.nextFloat();
+         return rnd <= Mth.clampedLerp(Mth.inverseLerp(dist, this.minDist, this.maxDist), this.minChance, this.maxChance);
+     }
