@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:28:47 +0500
+Subject: [PATCH] RZMC v0.68: Restore text color hash and initial sample
+ defaults
+
+Port from the previous RZMC source tree; original patches: 0400-RZMC-Astra-W091.patch, 0402-RZMC-Astra-W135.patch
+
+diff --git a/net/minecraft/network/chat/TextColor.java b/net/minecraft/network/chat/TextColor.java
+index 5f42ca0..6fd2aee 100644
+--- a/net/minecraft/network/chat/TextColor.java
++++ b/net/minecraft/network/chat/TextColor.java
+@@ -6,7 +6,6 @@ import com.mojang.serialization.Lifecycle;
+ import java.util.HashMap;
+ import java.util.Locale;
+ import java.util.Map;
+-import java.util.Objects;
+ import net.minecraft.ChatFormatting;
+ import org.jspecify.annotations.Nullable;
+ 
+@@ -75,7 +74,7 @@ public final class TextColor {
+ 
+     @Override
+     public int hashCode() {
+-        return Objects.hash(this.value, this.name);
++        return Integer.hashCode(this.value);
+     }
+ 
+     @Override
+diff --git a/net/minecraft/util/debugchart/AbstractSampleLogger.java b/net/minecraft/util/debugchart/AbstractSampleLogger.java
+index d9b243d..c77bc3a 100644
+--- a/net/minecraft/util/debugchart/AbstractSampleLogger.java
++++ b/net/minecraft/util/debugchart/AbstractSampleLogger.java
+@@ -9,7 +9,7 @@ public abstract class AbstractSampleLogger implements SampleLogger {
+             throw new IllegalArgumentException("defaults have incorrect length of " + defaults.length);
+         }
+ 
+-        this.sample = new long[dimensions];
++        this.sample = defaults.clone();
+         this.defaults = defaults;
+     }
+ 
