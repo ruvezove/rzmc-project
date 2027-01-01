@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:24:40 +0500
+Subject: [PATCH] RZMC v0.55: Honor configured cactus growth stages
+
+Port from the previous RZMC source tree; original patches: 0230-RZMC-apply-cactus-growth-modifier.patch
+
+diff --git a/net/minecraft/world/level/block/CactusBlock.java b/net/minecraft/world/level/block/CactusBlock.java
+index a69f546..367f954 100644
+--- a/net/minecraft/world/level/block/CactusBlock.java
++++ b/net/minecraft/world/level/block/CactusBlock.java
+@@ -43,12 +43,27 @@ public class CactusBlock extends Block implements BonemealableBlock { // Purpur
+         }
+     }
+ 
++    // RZMC - Apply Spigot cactus growth percentages to the native age/flower stages.
++    static int rzmcGrowthSteps(final int modifier, final RandomSource random) {
++        final int percentage = modifier == 0 ? 100 : Math.clamp(modifier, 0, 1600);
++        final int steps = percentage / 100;
++        final int remainder = percentage % 100;
++        return steps + (remainder != 0 && random.nextInt(100) < remainder ? 1 : 0);
++    }
++
+     @Override
+     protected void randomTick(final BlockState state, final ServerLevel level, final BlockPos pos, final RandomSource random) {
+         BlockPos above = pos.above();
+-        if (level.isEmptyBlock(above)) {
++        if (!level.isEmptyBlock(above)) return;
++        int steps = rzmcGrowthSteps(level.spigotConfig.cactusModifier, random);
++        BlockState currentState = state;
++        for (int step = 0; step < steps; step++) {
++            if (step != 0) {
++                currentState = level.getBlockState(pos);
++                if (!currentState.is(this) || !level.isEmptyBlock(above) || !currentState.canSurvive(level, pos)) return;
++            }
+             int height = 1;
+-            int age = state.getValue(AGE);
++            int age = currentState.getValue(AGE);
+ 
+             while (level.getBlockState(pos.below(height)).is(this)) {
+                 if (++height == level.paperConfig().maxGrowthHeight.cactus && age == 15) { // Paper - Configurable cactus/bamboo/reed growth height
+@@ -63,13 +78,15 @@ public class CactusBlock extends Block implements BonemealableBlock { // Purpur
+                 }
+             } else if (age == 15 && height < level.paperConfig().maxGrowthHeight.cactus) { // Paper - Configurable cactus/bamboo/reed growth height
+                 if (!org.bukkit.craftbukkit.event.CraftEventFactory.handleBlockGrowEvent(level, above, this.defaultBlockState(), Block.UPDATE_ALL)) return; // Paper - block grow event
+-                BlockState aboveBlock = state.setValue(AGE, 0);
++                BlockState aboveBlock = currentState.setValue(AGE, 0);
+                 level.setBlock(pos, aboveBlock, Block.UPDATE_NONE);
+                 level.neighborChanged(aboveBlock, above, this, null, false);
+             }
+ 
+             if (age < 15) {
+-                level.setBlock(pos, state.setValue(AGE, age + 1), Block.UPDATE_NONE);
++                level.setBlock(pos, currentState.setValue(AGE, age + 1), Block.UPDATE_NONE);
++            } else {
++                return;
+             }
+         }
+     }
