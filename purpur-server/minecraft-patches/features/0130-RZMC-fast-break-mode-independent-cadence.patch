@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 20:14:23 +0500
+Subject: [PATCH] BugFix v0.93: Apply common accepted block break cadence
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 117aa7e..9238f88 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -58,6 +58,7 @@ public class ServerPlayerGameMode {
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcComposterCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcFireChargeCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcOrdinaryPlacementCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcBlockBreakCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private GameType gameModeForPlayer = GameType.DEFAULT_MODE;
+     private @Nullable GameType previousGameModeForPlayer;
+     private boolean isDestroyingBlock;
+@@ -198,7 +199,7 @@ public class ServerPlayerGameMode {
+                     BlockPos target = this.delayedDestroyPos;
+                     if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) this.rzmcResetMining();
+                     else this.hasDelayedDestroy = false;
+-                    this.destroyBlock(target);
++                    if (!this.rzmcDestroyPlayerBlock(target)) this.player.connection.rzmcSendLoadedBlockCorrection(this.level, target);
+                 }
+             }
+         } else if (this.isDestroyingBlock) {
+@@ -436,11 +437,23 @@ public class ServerPlayerGameMode {
+         org.bukkit.craftbukkit.event.CraftEventFactory.callBlockDamageAbortEvent(this.player, pos, this.player.getInventory().getSelectedItem()); // CraftBukkit
+     }
+ 
++    private boolean rzmcDestroyPlayerBlock(BlockPos pos) {
++        if (!org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) return this.destroyBlock(pos);
++        if (!this.rzmcBlockBreakCadence.begin(this.level.getServer().getTickCount(), org.purpurmc.purpur.RzmcConfig.rzmcBlockBreakDelayTicks)) return false;
++        boolean accepted = false;
++        try {
++            accepted = this.destroyBlock(pos);
++            return accepted;
++        } finally {
++            this.rzmcBlockBreakCadence.complete(accepted);
++        }
++    }
++
+     public void destroyAndAck(final BlockPos pos, final int sequence, final String exitId) {
+-        if (this.destroyBlock(pos)) {
++        if (this.rzmcDestroyPlayerBlock(pos)) {
+             this.debugLogging(pos, true, sequence, exitId);
+         } else {
+-            this.player.connection.send(new ClientboundBlockUpdatePacket(pos, this.level.getBlockState(pos)));
++            this.player.connection.rzmcSendLoadedBlockCorrection(this.level, pos);
+             this.debugLogging(pos, false, sequence, exitId);
+         }
+     }
