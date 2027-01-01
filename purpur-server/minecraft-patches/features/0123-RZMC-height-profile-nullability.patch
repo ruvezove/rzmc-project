@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 19:25:42 +0500
+Subject: [PATCH] BugFix v0.96: Correct nullable height profile type
+
+
+diff --git a/net/minecraft/server/Main.java b/net/minecraft/server/Main.java
+index cb73a74..55a03f9 100644
+--- a/net/minecraft/server/Main.java
++++ b/net/minecraft/server/Main.java
+@@ -415,7 +415,7 @@ public class Main {
+     ) {
+         return createNewWorldData(settings, context, datapackDimensions, demoMode, bonusChest, null);
+     }
+-    private static WorldLoader.DataLoadOutput<LevelDataAndDimensions.WorldDataAndGenSettings> createNewWorldData(final DedicatedServerSettings settings, final WorldLoader.DataLoadContext context, final Registry<LevelStem> datapackDimensions, final boolean demoMode, final boolean bonusChest, final @org.jspecify.annotations.Nullable RzmcHeightPilot.Profile heightProfile) {
++    private static WorldLoader.DataLoadOutput<LevelDataAndDimensions.WorldDataAndGenSettings> createNewWorldData(final DedicatedServerSettings settings, final WorldLoader.DataLoadContext context, final Registry<LevelStem> datapackDimensions, final boolean demoMode, final boolean bonusChest, final RzmcHeightPilot.@org.jspecify.annotations.Nullable Profile heightProfile) {
+         LevelSettings createLevelSettings;
+         WorldOptions worldOptions;
+         WorldDimensions dimensions;
