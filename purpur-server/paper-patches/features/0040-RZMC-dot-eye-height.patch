@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:36:04 +0500
+Subject: [PATCH] RZMC v1.24: Respect native player eye height scale
+
+---
+ src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+index 79d08bff1..2d6df1fcf 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+@@ -381,7 +381,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     @Override
+     public double getEyeHeight(boolean ignorePose) {
+         if (ignorePose) {
+-            return 1.62;
++            return this.getHandle().getEyeHeight(net.minecraft.world.entity.Pose.STANDING); // RZMC - preserve scale while ignoring pose
+         } else {
+             return this.getEyeHeight();
+         }
