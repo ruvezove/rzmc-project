@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 19:03:26 +0500
+Subject: [PATCH] RZMC v0.93: Track authoritative native mining progress
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index a4f34d0..84eba71 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -68,6 +68,35 @@ public class ServerPlayerGameMode {
+     private BlockPos delayedDestroyPos = BlockPos.ZERO;
+     private int delayedTickStart;
+     private int lastSentState = -1;
++    private final org.purpurmc.purpur.network.NativeMiningProgress rzmcMining = new org.purpurmc.purpur.network.NativeMiningProgress();
++    private @Nullable BlockState rzmcMiningState;
++    private ItemStack rzmcMiningTool = ItemStack.EMPTY;
++
++    private void rzmcResetMining() {
++        if (this.isDestroyingBlock || this.hasDelayedDestroy) {
++            BlockPos target = this.hasDelayedDestroy ? this.delayedDestroyPos : this.destroyPos;
++            if (this.level.getBlockStateIfLoaded(target) != null) this.level.destroyBlockProgress(this.player.getId(), target, -1);
++        }
++        this.isDestroyingBlock = this.hasDelayedDestroy = false;
++        this.lastSentState = -1;
++        this.rzmcMining.reset();
++        this.rzmcMiningState = null;
++        this.rzmcMiningTool = ItemStack.EMPTY;
++    }
++
++    private boolean rzmcValidMining(BlockPos pos, @Nullable BlockState state) {
++        return state != null && !state.isAir() && state == this.rzmcMiningState
++            && this.player.level() == this.level && !this.player.isDeadOrDying() && !this.player.isRemoved()
++            && this.player.isWithinBlockInteractionRange(pos, 1.0)
++            && ItemStack.isSameItemSameComponents(this.rzmcMiningTool, this.player.getMainHandItem());
++    }
++
++    private float rzmcDestroyProgress(BlockState state, BlockPos pos, int elapsed) {
++        float rate = state.getDestroyProgress(this.player, this.level, pos);
++        return org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak
++            ? this.rzmcMining.advance(this.level.getServer().getTickCount(), rate)
++            : rate * (elapsed + 1);
++    }
+     public boolean captureSentBlockEntities = false; // Paper - Send block entities after destroy prediction
+     public boolean capturedBlockEntity = false; // Paper - Send block entities after destroy prediction
+ 
+@@ -120,6 +149,7 @@ public class ServerPlayerGameMode {
+     }
+ 
+     protected void setGameModeForPlayer(final GameType gameModeForPlayer, final @Nullable GameType previousGameModeForPlayer) {
++        if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak && this.gameModeForPlayer != gameModeForPlayer) this.rzmcResetMining();
+         this.previousGameModeForPlayer = previousGameModeForPlayer;
+         this.gameModeForPlayer = gameModeForPlayer;
+         Abilities abilities = this.player.getAbilities();
+@@ -150,6 +180,13 @@ public class ServerPlayerGameMode {
+     public void tick() {
+         // this.gameTicks = net.minecraft.server.MinecraftServer.currentTick; // CraftBukkit
+         this.gameTicks = (int) this.level.getLagCompensationTick(); // Paper - lag compensate eating
++        if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak && (this.hasDelayedDestroy || this.isDestroyingBlock)) {
++            BlockPos target = this.hasDelayedDestroy ? this.delayedDestroyPos : this.destroyPos;
++            if (!this.rzmcValidMining(target, this.level.getBlockStateIfLoaded(target))) {
++                this.rzmcResetMining();
++                return;
++            }
++        }
+         if (this.hasDelayedDestroy) {
+             BlockState blockState = this.level.getBlockStateIfLoaded(this.delayedDestroyPos); // Paper - Don't allow digging into unloaded chunks
+             if (blockState == null || blockState.isAir()) { // Paper - Don't allow digging into unloaded chunks
+@@ -157,8 +194,10 @@ public class ServerPlayerGameMode {
+             } else {
+                 float destroyProgress = this.incrementDestroyProgress(blockState, this.delayedDestroyPos, this.gameTicks - this.delayedTickStart); // Paper - fix delayed destroy using the start tick as ticks spent destroying
+                 if (destroyProgress >= 1.0F) {
+-                    this.hasDelayedDestroy = false;
+-                    this.destroyBlock(this.delayedDestroyPos);
++                    BlockPos target = this.delayedDestroyPos;
++                    if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) this.rzmcResetMining();
++                    else this.hasDelayedDestroy = false;
++                    this.destroyBlock(target);
+                 }
+             }
+         } else if (this.isDestroyingBlock) {
+@@ -189,7 +228,7 @@ public class ServerPlayerGameMode {
+     }
+ 
+     private float incrementDestroyProgress(final BlockState blockState, final BlockPos delayedDestroyPos, final int ticksSpentDestroying) {
+-        float destroyProgress = blockState.getDestroyProgress(this.player, this.player.level(), delayedDestroyPos) * (ticksSpentDestroying + 1);
++        float destroyProgress = this.rzmcDestroyProgress(blockState, delayedDestroyPos, ticksSpentDestroying);
+         int state = (int)(destroyProgress * 10.0F);
+         if (state != this.lastSentState) {
+             this.level.destroyBlockProgress(this.player.getId(), delayedDestroyPos, state);
+@@ -220,6 +259,7 @@ public class ServerPlayerGameMode {
+             this.debugLogging(pos, false, sequence, "too high");
+         } else {
+             if (action == ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK) {
++                if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak && (this.isDestroyingBlock || this.hasDelayedDestroy)) this.rzmcResetMining();
+                 if (this.level.getServer().isUnderSpawnProtection(this.level, pos, this.player)) {
+                     this.player.sendSpawnProtectionMessage(pos);
+                     this.debugLogging(pos, false, sequence, "spawn protection");
+@@ -310,6 +350,11 @@ public class ServerPlayerGameMode {
+                     this.isDestroyingBlock = true;
+                     this.destroyPos = pos.immutable();
+                     this.destroyDirection = direction;
++                    if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) {
++                        this.rzmcMiningState = this.level.getBlockStateIfLoaded(pos);
++                        this.rzmcMiningTool = this.player.getMainHandItem().copy();
++                        this.rzmcMining.start(this.level.getServer().getTickCount(), progress);
++                    }
+                     int state = (int)(progress * 10.0F);
+                     this.level.destroyBlockProgress(this.player.getId(), pos, state);
+                     this.debugLogging(pos, true, sequence, "actual start of destroying");
+@@ -318,6 +363,28 @@ public class ServerPlayerGameMode {
+             } else if (action == ServerboundPlayerActionPacket.Action.CHANGE_DESTROY_DIRECTION) {
+                 this.destroyDirection = direction;
+             } else if (action == ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK) {
++                if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) {
++                    if (this.isDestroyingBlock && pos.equals(this.destroyPos)) {
++                        BlockState state = this.level.getBlockStateIfLoaded(pos);
++                        if (this.rzmcValidMining(pos, state)) {
++                            float progress = this.rzmcDestroyProgress(state, pos, this.gameTicks - this.destroyProgressStart);
++                            if (progress >= 1.0F) {
++                                this.rzmcResetMining();
++                                this.destroyAndAck(pos, sequence, "destroyed");
++                            } else {
++                                this.isDestroyingBlock = false;
++                                this.hasDelayedDestroy = true;
++                                this.delayedDestroyPos = pos.immutable();
++                                this.delayedTickStart = this.destroyProgressStart;
++                            }
++                        } else {
++                            this.rzmcResetMining();
++                            this.player.connection.rzmcSendLoadedBlockCorrection(this.level, pos);
++                        }
++                    }
++                    this.level.chunkPacketBlockController.onPlayerLeftClickBlock(this.level, pos, action, direction, maxY, sequence);
++                    return;
++                }
+                 if (pos.equals(this.destroyPos)) {
+                     int ticksSpentDestroying = this.gameTicks - this.destroyProgressStart;
+                     BlockState state = this.level.getBlockState(pos);
+@@ -348,6 +415,7 @@ public class ServerPlayerGameMode {
+     }
+ 
+     private void abortDestroyBlock(final BlockPos pos, final int sequence) {
++        if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) this.rzmcResetMining();
+         this.isDestroyingBlock = false;
+         // Paper start - Don't allow digging into unloaded chunks
+         if (!Objects.equals(this.destroyPos, pos) && !BlockPos.ZERO.equals(this.destroyPos)) { // Paper
+@@ -801,6 +869,7 @@ public class ServerPlayerGameMode {
+     }
+ 
+     public void setLevel(final ServerLevel newLevel) {
++        if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak && this.level != newLevel) this.rzmcResetMining();
+         this.level = newLevel;
+     }
+ 
