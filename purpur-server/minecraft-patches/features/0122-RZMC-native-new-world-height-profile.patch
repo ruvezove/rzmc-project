@@ -1,0 +1,282 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 19:24:20 +0500
+Subject: [PATCH] RZMC v0.96: Add opt-in native vertical profile for new worlds
+
+
+diff --git a/net/minecraft/server/Main.java b/net/minecraft/server/Main.java
+index 8b9b14f..cb73a74 100644
+--- a/net/minecraft/server/Main.java
++++ b/net/minecraft/server/Main.java
+@@ -207,12 +207,29 @@ public class Main {
+             NotificationManager notificationManager = new NotificationManager();
+             ManagementServer jsonRpcServer = JsonRpc.create(settings, notificationManager);
+             LevelStorageSource levelStorageSource = LevelStorageSource.createDefault(universePath.toPath());
++            final RzmcHeightPilot.Claim heightClaim;
++            try {
++                heightClaim = RzmcHeightPilot.claim(levelStorageSource.getLevelPath(levelName), levelName, options.has("safeMode"));
++            } catch (IOException failure) {
++                LOGGER.error("RZMC height pilot refused startup", failure);
++                System.exit(1);
++                return;
++            }
++            final boolean heightPilot = heightClaim.enabled();
+             LevelStorageSource.LevelStorageAccess access = levelStorageSource.validateAndCreateAccess(levelName);
++            try {
++                RzmcHeightPilot.prepareLocked(access.getLevelDirectory().path(), heightClaim);
++            } catch (IOException failure) {
++                access.close();
++                LOGGER.error("RZMC height pilot refused startup under session lock", failure);
++                System.exit(1);
++                return;
++            }
+             Dynamic<?> levelDataTag;
+             if (access.hasWorldData()) {
+                 Dynamic<?> levelDataUnfixed;
+                 try {
+-                    levelDataUnfixed = access.getUnfixedDataTagWithFallback();
++                    levelDataUnfixed = heightPilot ? access.getUnfixedDataTag(false) : access.getUnfixedDataTagWithFallback();
+                 } catch (IOException | NbtException | ReportedNbtException ex) {
+                     LOGGER.error("Failed to load world data. World files may be corrupted. Shutting down.", ex);
+                     return;
+@@ -229,7 +246,8 @@ public class Main {
+                     return;
+                 }
+ 
+-                levelDataTag = DataFixers.getFileFixer().fix(access, levelDataUnfixed, new UpgradeProgress(notificationManager));
++                if (heightPilot && DataFixers.getFileFixer().requiresFileFixing(net.minecraft.nbt.NbtUtils.getDataVersion(levelDataUnfixed))) throw new IllegalStateException("RZMC height pilot does not support world format upgrades");
++                levelDataTag = heightPilot ? levelDataUnfixed : DataFixers.getFileFixer().fix(access, levelDataUnfixed, new UpgradeProgress(notificationManager));
+             } else {
+                 levelDataTag = null;
+             }
+@@ -257,7 +275,16 @@ public class Main {
+                             context -> {
+                                 worldLoader.set(context); // CraftBukkit
+                                 Registry<LevelStem> datapackDimensions = context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM);
++                                if (heightPilot) {
++                                    try { RzmcHeightPilot.verifyRegistry(context.datapackWorldRegistries(), heightClaim.profile()); }
++                                    catch (IOException e) { throw new UncheckedIOException(e); }
++                                }
++                                if (heightPilot && datapackDimensions.containsKey(LevelStem.OVERWORLD)) throw new IllegalStateException("RZMC height pilot does not support an overridden Overworld dimension");
+                                 if (levelDataTag != null) {
++                                    if (heightPilot) {
++                                        WorldGenSettings saved = LevelStorageSource.readExistingSavedData(access, net.minecraft.world.level.Level.OVERWORLD, context.datapackWorldRegistries(), WorldGenSettings.TYPE).getOrThrow();
++                                        RzmcHeightPilot.verify(saved.dimensions().get(LevelStem.OVERWORLD).orElseThrow(), heightClaim.profile());
++                                    }
+                                     // Paper start - migrate startup world
+                                     try {
+                                         io.papermc.paper.world.migration.WorldFolderMigration.migrateStartupWorld(
+@@ -288,7 +315,7 @@ public class Main {
+                                     );
+                                 } else {
+                                     LOGGER.info("No existing world data, creating new world");
+-                                    return createNewWorldData(settings, context, datapackDimensions, options.has("demo"), options.has("bonusChest")); // CraftBukkit
++                                    return createNewWorldData(settings, context, datapackDimensions, options.has("demo"), options.has("bonusChest"), heightClaim.profile()); // CraftBukkit
+                                 }
+                             },
+                             WorldStem::new,
+@@ -298,6 +325,11 @@ public class Main {
+                     )
+                     .get();
+             } catch (Exception e) {
++                if (heightPilot) {
++                    LOGGER.error("RZMC height pilot refused world registry or save validation", e);
++                    access.close();
++                    System.exit(1);
++                }
+                 LOGGER.warn(
+                     "Failed to load datapacks, can't proceed with server load. You can either fix your datapacks or reset to vanilla with --safeMode", e
+                 );
+@@ -381,6 +413,9 @@ public class Main {
+         final boolean demoMode,
+         final boolean bonusChest
+     ) {
++        return createNewWorldData(settings, context, datapackDimensions, demoMode, bonusChest, null);
++    }
++    private static WorldLoader.DataLoadOutput<LevelDataAndDimensions.WorldDataAndGenSettings> createNewWorldData(final DedicatedServerSettings settings, final WorldLoader.DataLoadContext context, final Registry<LevelStem> datapackDimensions, final boolean demoMode, final boolean bonusChest, final @org.jspecify.annotations.Nullable RzmcHeightPilot.Profile heightProfile) {
+         LevelSettings createLevelSettings;
+         WorldOptions worldOptions;
+         WorldDimensions dimensions;
+@@ -401,7 +436,9 @@ public class Main {
+             dimensions = properties.createDimensions(context.datapackWorldRegistries());
+         }
+ 
++        if (heightProfile != null) dimensions = RzmcHeightPilot.select(dimensions, context.datapackWorldRegistries(), heightProfile);
+         WorldDimensions.Complete finalDimensions = dimensions.bake(datapackDimensions);
++        if (heightProfile != null) RzmcHeightPilot.verify(finalDimensions.dimensions().getOptional(LevelStem.OVERWORLD).orElseThrow(), heightProfile);
+         Lifecycle lifecycle = finalDimensions.lifecycle().add(context.datapackWorldRegistries().allRegistriesLifecycle());
+         PrimaryLevelData primaryLevelData = new PrimaryLevelData(createLevelSettings, finalDimensions.specialWorldProperty(), lifecycle);
+         return new WorldLoader.DataLoadOutput<>(
+diff --git a/net/minecraft/server/RzmcHeightPilot.java b/net/minecraft/server/RzmcHeightPilot.java
+new file mode 100644
+index 0000000..2488829
+--- /dev/null
++++ b/net/minecraft/server/RzmcHeightPilot.java
+@@ -0,0 +1,167 @@
++package net.minecraft.server;
++
++import com.google.gson.JsonParser;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.LinkOption;
++import java.nio.file.Path;
++import java.nio.file.StandardOpenOption;
++import net.minecraft.SharedConstants;
++import net.minecraft.core.HolderLookup;
++import net.minecraft.core.registries.Registries;
++import net.minecraft.resources.Identifier;
++import net.minecraft.resources.ResourceKey;
++import net.minecraft.server.packs.PackType;
++import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
++import net.minecraft.world.level.dimension.DimensionType;
++import net.minecraft.world.level.dimension.LevelStem;
++import net.minecraft.world.level.levelgen.WorldDimensions;
++
++final class RzmcHeightPilot {
++    private static final String MARKER = "rzmc-height-profile.txt";
++    private static final String PACK = "datapacks/rzmc-height-pilot";
++    private static final String TYPE_FILE = "data/rzmc/dimension_type/overworld_height.json";
++    private static final ResourceKey<DimensionType> TYPE = ResourceKey.create(Registries.DIMENSION_TYPE, Identifier.fromNamespaceAndPath("rzmc", "overworld_height"));
++    private RzmcHeightPilot() {}
++
++    private static final String PREFIX = "rzmc-height-";
++
++    record Profile(int minY, int height, int logicalHeight) {
++        String marker() {
++            return "overworld-v2\nmin-y=" + minY + "\nheight=" + height + "\nlogical-height=" + logicalHeight + "\n";
++        }
++    }
++
++    record Claim(Profile profile, boolean created) {
++        boolean enabled() { return profile != null; }
++    }
++
++    static Claim claim(Path world, String worldName, boolean safeMode) throws IOException {
++        org.bukkit.configuration.file.YamlConfiguration config = new org.bukkit.configuration.file.YamlConfiguration();
++        java.io.File file = new java.io.File("rzmc.yml");
++        if (file.exists()) {
++            try { config.load(file); }
++            catch (org.bukkit.configuration.InvalidConfigurationException ex) { throw new IOException("Invalid rzmc.yml", ex); }
++        }
++        Object configuredWorld = config.get("settings.world-height.world");
++        if (configuredWorld != null && !(configuredWorld instanceof String)) throw new IOException("settings.world-height.world must be a world name or empty string");
++        String requested = configuredWorld == null ? "" : (String)configuredWorld;
++        boolean reserved = worldName.toLowerCase(java.util.Locale.ROOT).startsWith(PREFIX);
++        if (requested.isEmpty()) {
++            if (reserved || Files.exists(world.resolve(MARKER), LinkOption.NOFOLLOW_LINKS) || Files.exists(world.resolve(PACK), LinkOption.NOFOLLOW_LINKS)) throw new IOException("RZMC height profile requires the same opt-in setting; refusing vanilla fallback");
++            return new Claim(null, false);
++        }
++        if (!requested.equals(worldName) || !worldName.matches("rzmc-height-[A-Za-z0-9_-]{1,46}")) throw new IOException("RZMC height requires the explicitly selected reserved world name rzmc-height-<name>");
++        Profile profile = new Profile(readInt(config, "min-y", -64), readInt(config, "height", 448), readInt(config, "logical-height", 384));
++        long upper = (long)profile.minY() + profile.height();
++        // The pilot preserves the vanilla generator's full vertical range; existing-world shrink is not implicit.
++        if (profile.minY() % 16 != 0 || profile.height() % 16 != 0 || profile.minY() < -2032 || profile.minY() > -64
++            || profile.height() < 384 || profile.height() > 4064 || upper < 320 || upper > 2032
++            || profile.logicalHeight() < 1 || profile.logicalHeight() > profile.height()) {
++            throw new IOException("Invalid height profile: 16-block alignment, vanilla terrain range and native 26.3 limits are required");
++        }
++        if (safeMode) throw new IOException("RZMC height pilot cannot run with safeMode");
++        regularDirectories(world.toAbsolutePath().normalize().getParent());
++        if (Files.notExists(world, LinkOption.NOFOLLOW_LINKS)) {
++            Files.createDirectory(world); // Only claim the name; no profile writes before session lock.
++            return new Claim(profile, true);
++        }
++        verifyFiles(world, profile); // Read-only early refusal, repeated under the session lock.
++        return new Claim(profile, false);
++    }
++
++    private static int readInt(org.bukkit.configuration.file.YamlConfiguration config, String key, int fallback) throws IOException {
++        Object value = config.get("settings.world-height." + key);
++        if (value == null) return fallback;
++        if (!(value instanceof Integer result)) throw new IOException("Height profile " + key + " must be an integer");
++        return result;
++    }
++
++    static void prepareLocked(Path world, Claim claim) throws IOException {
++        if (!claim.enabled()) return;
++        regularDirectories(world);
++        Path marker=world.resolve(MARKER), pack=world.resolve(PACK);
++        if (claim.created()) {
++            try(var entries=Files.list(world)) {
++                if (entries.anyMatch(path -> !path.getFileName().toString().equals("session.lock"))) throw new IOException("RZMC height pilot new world directory is not empty under lock");
++            }
++            regularFile(world.resolve("session.lock"));
++            Files.createDirectories(pack.resolve(TYPE_FILE).getParent());
++            regularDirectories(pack.resolve(TYPE_FILE).getParent());
++            Files.writeString(pack.resolve(TYPE_FILE), typeJson(claim.profile()), StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC);
++            Files.writeString(pack.resolve("pack.mcmeta"), packJson(), StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC);
++            Files.writeString(marker, claim.profile().marker(), StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC);
++        } else verifyFiles(world, claim.profile());
++    }
++
++    private static void regularDirectories(Path path) throws IOException {
++        Path absolute = path.toAbsolutePath().normalize();
++        Path current=absolute.getRoot();
++        for (Path segment:absolute) {
++            current=current.resolve(segment);
++            var attr=Files.readAttributes(current,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
++            if(!attr.isDirectory() || attr.isOther() || attr.isSymbolicLink() || !current.toRealPath().equals(current.toRealPath(LinkOption.NOFOLLOW_LINKS))) throw new IOException("RZMC height pilot refuses redirected directory: "+current);
++        }
++    }
++
++    private static void regularFile(Path path) throws IOException {
++        regularDirectories(path.getParent());
++        var attr=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
++        if(!attr.isRegularFile() || attr.isOther() || attr.isSymbolicLink() || !path.toRealPath().equals(path.toRealPath(LinkOption.NOFOLLOW_LINKS))) throw new IOException("RZMC height pilot refuses redirected file: "+path);
++    }
++
++    private static void verifyFiles(Path world, Profile profile) throws IOException {
++        regularDirectories(world);
++        Path marker=world.resolve(MARKER),pack=world.resolve(PACK);
++        if (!matches(marker,profile.marker()) || !matches(pack.resolve(TYPE_FILE),typeJson(profile)) || !matches(pack.resolve("pack.mcmeta"),packJson())) throw new IOException("RZMC height profile missing, incomplete or incompatible; existing world will not be modified");
++        regularFile(world.resolve("level.dat"));
++        regularFile(world.resolve("session.lock"));
++    }
++
++    private static boolean matches(Path path, String value) throws IOException {
++        if (Files.notExists(path,LinkOption.NOFOLLOW_LINKS)) return false;
++        regularFile(path);
++        return Files.size(path)==value.getBytes(StandardCharsets.UTF_8).length && value.equals(Files.readString(path));
++    }
++
++    static void verifyRegistry(HolderLookup.Provider registries, Profile profile) throws IOException {
++        var ops=registries.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
++        var codec=DimensionType.DIRECT_CODEC;
++        var expected=codec.parse(ops,JsonParser.parseString(typeJson(profile))).getOrThrow();
++        var actual=registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(TYPE).value();
++        if (!codec.encodeStart(ops,expected).getOrThrow().equals(codec.encodeStart(ops,actual).getOrThrow())) throw new IOException("RZMC height profile registry value differs from native profile");
++    }
++    private static String typeJson(Profile profile) throws IOException {
++        try (var stream = RzmcHeightPilot.class.getResourceAsStream("/data/minecraft/dimension_type/overworld.json")) {
++            if (stream == null) throw new IOException("Native Overworld resource missing");
++            var json = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
++            if (json.get("min_y").getAsInt() != -64 || json.get("height").getAsInt() != 384 || json.get("logical_height").getAsInt() != 384) throw new IOException("Unsupported native Overworld profile");
++            json.addProperty("min_y", profile.minY());
++            json.addProperty("height", profile.height());
++            json.addProperty("logical_height", profile.logicalHeight());
++            return json.toString();
++        }
++    }
++
++    private static String packJson() {
++        var version = SharedConstants.getCurrentVersion().packVersion(PackType.SERVER_DATA);
++        String format = "[" + version.major() + "," + version.minor() + "]";
++        return "{\"pack\":{\"description\":\"RZMC experimental height profile\",\"min_format\":" + format + ",\"max_format\":" + format + "}}";
++    }
++
++    static WorldDimensions select(WorldDimensions dimensions, HolderLookup.Provider registries, Profile heightProfile) {
++        var overworld = dimensions.get(LevelStem.OVERWORLD).orElseThrow();
++        if (!overworld.type().is(BuiltinDimensionTypes.OVERWORLD)) throw new IllegalStateException("RZMC pilot only supports vanilla Overworld type");
++        var profile = registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(TYPE);
++        var result = new WorldDimensions(WorldDimensions.withOverworld(dimensions.dimensions(), profile, overworld.generator()));
++        verify(result.get(LevelStem.OVERWORLD).orElseThrow(), heightProfile);
++        return result;
++    }
++
++    static void verify(LevelStem stem, Profile profile) {
++        DimensionType type = stem.type().value();
++        if (!stem.type().is(TYPE) || type.minY() != profile.minY() || type.height() != profile.height() || type.logicalHeight() != profile.logicalHeight()) throw new IllegalStateException("RZMC height profile did not resolve; refusing world load");
++    }
++}

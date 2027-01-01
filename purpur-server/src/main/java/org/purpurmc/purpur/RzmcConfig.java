@@ -47,6 +47,11 @@ public final class RzmcConfig {
             next.options().header("RZMC configuration").copyDefaults(true);
             next.addDefault("settings.worldgen.enabled", true);
             next.addDefault("settings.worldgen.loading-enabled", true);
+            // Startup-only profile. Main reads the immutable claim before world registry loading.
+            next.addDefault("settings.world-height.world", "");
+            next.addDefault("settings.world-height.min-y", -64);
+            next.addDefault("settings.world-height.height", 448);
+            next.addDefault("settings.world-height.logical-height", 384);
             next.addDefault("settings.worldgen.max-candidate-chunks", 16384);
             next.addDefault(BAD_PACKETS, true);
             next.addDefault(FAST_USE, true);
