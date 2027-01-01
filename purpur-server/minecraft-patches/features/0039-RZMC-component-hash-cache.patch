@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:55:16 +0500
+Subject: [PATCH] RZMC v0.18: Cache costly item component hashes separately
+
+Backport reference: https://github.com/PaperMC/Paper/commit/d09cd223
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 3af874f..f9031c8 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -300,6 +300,18 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                 }
+             );
+ 
++        // Paper - Cache costly components separately to avoid eviction by smaller ones.
++        private static final Set<net.minecraft.core.component.DataComponentType<?>> LARGE_COMPONENTS = Set.of(
++            DataComponents.CONTAINER, DataComponents.BUNDLE_CONTENTS, DataComponents.CHARGED_PROJECTILES,
++            DataComponents.WRITABLE_BOOK_CONTENT, DataComponents.WRITTEN_BOOK_CONTENT,
++            DataComponents.BLOCK_ENTITY_DATA, DataComponents.ENTITY_DATA, DataComponents.CUSTOM_DATA
++        );
++        private final LoadingCache<TypedDataComponent<?>, Integer> largeCache = CacheBuilder.newBuilder().maximumSize(256L).build(CacheLoader.from(this.cache::getUnchecked));
++
++        private Integer hash(final TypedDataComponent<?> component) {
++            return (LARGE_COMPONENTS.contains(component.type()) ? this.largeCache : this.cache).getUnchecked(component);
++        }
++
+         @Override
+         public void sendInitialData(final AbstractContainerMenu container, final List<ItemStack> slotItems, final ItemStack carriedItem, final int[] dataSlots) {
+             ServerPlayer.this.connection
+@@ -338,7 +350,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+         @Override
+         public RemoteSlot createSlot() {
+-            return new RemoteSlot.Synchronized(this.cache::getUnchecked);
++            return new RemoteSlot.Synchronized(this::hash);
+         }
+     };
+     private final ContainerListener containerListener = new ContainerListener() {
