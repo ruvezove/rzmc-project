@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:53:36 +0500
+Subject: [PATCH] RZMC v0.13: Fix collision team lookup by name
+
+Backport reference: https://github.com/PaperMC/Paper/pull/14625
+
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 3b5773c..81649c1 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -455,7 +455,7 @@ public abstract class PlayerList {
+         // Paper start - Configurable player collision; Remove from collideRule team if needed
+         if (this.collideRuleTeamName != null) {
+             final net.minecraft.world.scores.Scoreboard scoreBoard = this.server.getLevel(Level.OVERWORLD).getScoreboard();
+-            final PlayerTeam team = scoreBoard.getPlayersTeam(this.collideRuleTeamName);
++            final PlayerTeam team = scoreBoard.getPlayerTeam(this.collideRuleTeamName);
+             if (player.getTeam() == team && team != null) {
+                 scoreBoard.removePlayerFromTeam(player.getScoreboardName(), team);
+             }
+@@ -1132,7 +1132,7 @@ public abstract class PlayerList {
+         // Paper start - Configurable player collision; Remove collideRule team if it exists
+         if (this.collideRuleTeamName != null) {
+             final net.minecraft.world.scores.Scoreboard scoreboard = this.getServer().getLevel(Level.OVERWORLD).getScoreboard();
+-            final PlayerTeam team = scoreboard.getPlayersTeam(this.collideRuleTeamName);
++            final PlayerTeam team = scoreboard.getPlayerTeam(this.collideRuleTeamName);
+             if (team != null) scoreboard.removePlayerTeam(team);
+         }
+         // Paper end - Configurable player collision
