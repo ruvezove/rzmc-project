@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:26:39 +0500
+Subject: [PATCH] RZMC v0.60: Reduce routine tick and statistics allocation
+
+Port from the previous RZMC source tree; original patches: 0250-RZMC-043-original-audit-012.patch, 0252-RZMC-043-original-audit-040.patch, 0253-RZMC-043-original-audit-044.patch, 0254-RZMC-043-original-audit-051.patch, 0256-RZMC-043-original-audit-054.patch
+
+diff --git a/net/minecraft/stats/ServerStatsCounter.java b/net/minecraft/stats/ServerStatsCounter.java
+index f5ca463..f5c174f 100644
+--- a/net/minecraft/stats/ServerStatsCounter.java
++++ b/net/minecraft/stats/ServerStatsCounter.java
+@@ -125,7 +125,7 @@ public class ServerStatsCounter extends StatsCounter {
+     }
+ 
+     private Set<Stat<?>> getDirty() {
+-        Set<Stat<?>> result = Sets.newHashSet(this.dirty);
++        Set<Stat<?>> result = this.dirty.isEmpty() ? java.util.Collections.emptySet() : Sets.newHashSet(this.dirty);
+         this.dirty.clear();
+         return result;
+     }
+diff --git a/net/minecraft/world/item/JukeboxSongPlayer.java b/net/minecraft/world/item/JukeboxSongPlayer.java
+index a91cf91..c46b6b3 100644
+--- a/net/minecraft/world/item/JukeboxSongPlayer.java
++++ b/net/minecraft/world/item/JukeboxSongPlayer.java
+@@ -82,7 +82,7 @@ public class JukeboxSongPlayer {
+ 
+     private static void spawnMusicParticles(final LevelAccessor level, final BlockPos blockPos) {
+         if (level instanceof ServerLevel serverLevel) {
+-            Vec3 pos = Vec3.atBottomCenterOf(blockPos).add(0.0, 1.2F, 0.0);
++            Vec3 pos = Vec3.upFromBottomCenterOf(blockPos, 1.2F);
+             float randomColor = level.getRandom().nextInt(4) / 24.0F;
+             serverLevel.sendParticles(ParticleTypes.NOTE, pos.x(), pos.y(), pos.z(), 0, randomColor, 0.0, 0.0, 1.0);
+         }
+diff --git a/net/minecraft/world/level/NaturalSpawner.java b/net/minecraft/world/level/NaturalSpawner.java
+index 3da6333..7197a66 100644
+--- a/net/minecraft/world/level/NaturalSpawner.java
++++ b/net/minecraft/world/level/NaturalSpawner.java
+@@ -133,7 +133,8 @@ public final class NaturalSpawner {
+             int limit = mobCategory.getMaxInstancesPerChunk();
+             org.bukkit.entity.SpawnCategory spawnCategory = org.bukkit.craftbukkit.util.CraftSpawnCategory.toBukkit(mobCategory);
+             if (org.bukkit.craftbukkit.util.CraftSpawnCategory.isValidForLimits(spawnCategory)) {
+-                spawnThisTick = level.ticksPerSpawnCategory.getLong(spawnCategory) != 0 && worlddata.getGameTime() % level.ticksPerSpawnCategory.getLong(spawnCategory) == 0;
++                long interval = level.ticksPerSpawnCategory.getLong(spawnCategory);
++                spawnThisTick = interval != 0 && worlddata.getGameTime() % interval == 0;
+                 limit = level.getWorld().getSpawnLimit(spawnCategory);
+             }
+ 
+diff --git a/net/minecraft/world/level/dimension/end/EnderDragonFight.java b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+index 5440b18..fdc3fb7 100644
+--- a/net/minecraft/world/level/dimension/end/EnderDragonFight.java
++++ b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+@@ -391,7 +391,12 @@ public class EnderDragonFight extends SavedData {
+             newPlayers.add(player);
+         }
+ 
+-        Set<ServerPlayer> toRemove = Sets.newHashSet(this.dragonEvent.getPlayers());
++        java.util.Collection<ServerPlayer> currentPlayers = this.dragonEvent.getPlayers();
++        if (currentPlayers.size() == newPlayers.size() && newPlayers.containsAll(currentPlayers)) {
++            return;
++        }
++
++        Set<ServerPlayer> toRemove = Sets.newHashSet(currentPlayers);
+         toRemove.removeAll(newPlayers);
+ 
+         for (ServerPlayer player : toRemove) {
+diff --git a/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java b/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java
+index 7364d6a..3dedb6c 100644
+--- a/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java
++++ b/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java
+@@ -104,7 +104,8 @@ public interface VibrationSystem {
+     VibrationSystem.User getVibrationUser();
+ 
+     static int getGameEventFrequency(final Holder<GameEvent> event) {
+-        return event.unwrapKey().map(VibrationSystem::getGameEventFrequency).orElse(0);
++        ResourceKey<GameEvent> key = event.unwrapKey().orElse(null);
++        return key == null ? 0 : getGameEventFrequency(key);
+     }
+ 
+     static int getGameEventFrequency(final ResourceKey<GameEvent> event) {
