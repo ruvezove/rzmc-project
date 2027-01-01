@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:36:29 +0500
+Subject: [PATCH] RZMC v1.29: Isolate crossbow charging audio
+
+---
+ net/minecraft/world/entity/LivingEntity.java | 12 ++++++++++++
+ net/minecraft/world/item/CrossbowItem.java   | 19 +++++--------------
+ 2 files changed, 17 insertions(+), 14 deletions(-)
+
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 2bf8149..2c0b98f 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -274,6 +274,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     private float absorptionAmount;
+     protected ItemStack useItem = ItemStack.EMPTY;
+     public int useItemRemaining;
++    private int crossbowChargingSoundPhases; // RZMC - per-use sound state
+     protected int fallFlyTicks;
+     private long lastKineticHitFeedbackTime = -2147483648L;
+     private BlockPos lastPos;
+@@ -4376,6 +4377,16 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         this.entityData.set(DATA_LIVING_ENTITY_FLAGS, (byte)currentFlags);
+     }
+ 
++    // RZMC start - per-use crossbow sound state
++    public boolean markCrossbowChargingSoundPlayed(final int phaseMask) {
++        if ((this.crossbowChargingSoundPhases & phaseMask) != 0) {
++            return false;
++        }
++        this.crossbowChargingSoundPhases |= phaseMask;
++        return true;
++    }
++    // RZMC end - per-use crossbow sound state
++
+     public void startUsingItem(final InteractionHand hand) {
+         // Paper start - Prevent consuming the wrong itemstack
+         this.startUsingItem(hand, false);
+@@ -4386,6 +4397,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         ItemStack itemStack = this.getItemInHand(hand);
+         if ((!itemStack.isEmpty() && !this.isUsingItem()) || forceUpdate) { // Paper - Prevent consuming the wrong itemstack
+             this.useItem = itemStack;
++            this.crossbowChargingSoundPhases = 0; // RZMC - per-use sound state
+             // Paper start - lag compensate eating
+             this.useItemRemaining = this.totalEatTimeTicks = itemStack.getUseDuration(this);
+             this.eatStartTime = System.nanoTime();
+diff --git a/net/minecraft/world/item/CrossbowItem.java b/net/minecraft/world/item/CrossbowItem.java
+index dbecac5..d5ef13f 100644
+--- a/net/minecraft/world/item/CrossbowItem.java
++++ b/net/minecraft/world/item/CrossbowItem.java
+@@ -36,8 +36,8 @@ import org.jspecify.annotations.Nullable;
+ public class CrossbowItem extends ProjectileWeaponItem {
+     private static final float MAX_CHARGE_DURATION = 1.25F;
+     public static final int DEFAULT_RANGE = 8;
+-    private boolean startSoundPlayed = false;
+-    private boolean midLoadSoundPlayed = false;
++    private static final int START_SOUND_PHASE = 1;
++    private static final int MID_SOUND_PHASE = 2;
+     private static final float START_SOUND_PERCENT = 0.2F;
+     private static final float MID_SOUND_PERCENT = 0.5F;
+     private static final float ARROW_POWER = 3.15F;
+@@ -69,8 +69,6 @@ public class CrossbowItem extends ProjectileWeaponItem {
+             this.performShooting(level, player, hand, itemStack, getShootingPower(chargedProjectiles), (float) level.purpurConfig.crossbowProjectileOffset, null); // Purpur - Projectile offset config
+             return InteractionResult.CONSUME;
+         } else if (!player.getProjectile(itemStack).isEmpty()) {
+-            this.startSoundPlayed = false;
+-            this.midLoadSoundPlayed = false;
+             player.startUsingItem(hand);
+             return InteractionResult.CONSUME;
+         } else {
+@@ -222,19 +220,12 @@ public class CrossbowItem extends ProjectileWeaponItem {
+         if (!level.isClientSide()) {
+             CrossbowItem.ChargingSounds sounds = getChargingSounds(itemStack);
+             float tickPercent = (float)(itemStack.getUseDuration(entity) - ticksRemaining) / getChargeDuration(itemStack, entity);
+-            if (tickPercent < 0.2F) {
+-                this.startSoundPlayed = false;
+-                this.midLoadSoundPlayed = false;
+-            }
+-
+-            if (tickPercent >= 0.2F && !this.startSoundPlayed) {
+-                this.startSoundPlayed = true;
++            if (tickPercent >= START_SOUND_PERCENT && entity.markCrossbowChargingSoundPlayed(START_SOUND_PHASE)) {
+                 sounds.start()
+                     .ifPresent(sound -> level.playSound(null, entity.getX(), entity.getY(), entity.getZ(), sound.value(), SoundSource.PLAYERS, 0.5F, 1.0F));
+             }
+ 
+-            if (tickPercent >= 0.5F && !this.midLoadSoundPlayed) {
+-                this.midLoadSoundPlayed = true;
++            if (tickPercent >= MID_SOUND_PERCENT && entity.markCrossbowChargingSoundPlayed(MID_SOUND_PHASE)) {
+                 sounds.mid()
+                     .ifPresent(sound -> level.playSound(null, entity.getX(), entity.getY(), entity.getZ(), sound.value(), SoundSource.PLAYERS, 0.5F, 1.0F));
+             }
+@@ -242,7 +233,7 @@ public class CrossbowItem extends ProjectileWeaponItem {
+             if (tickPercent >= 1.0F && !isCharged(itemStack)) {
+                 // Paper start - Add EntityLoadCrossbowEvent
+                 final io.papermc.paper.event.entity.EntityLoadCrossbowEvent event = new io.papermc.paper.event.entity.EntityLoadCrossbowEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.inventory.CraftItemStack.asBukkitMirror(itemStack), org.bukkit.craftbukkit.CraftEquipmentSlot.getHand(entity.getUsedItemHand()));
+-                if (!event.callEvent() || !tryLoadProjectiles(entity, itemStack, event.shouldConsumeItem()) || !event.shouldConsumeItem()) {
++                if (!event.callEvent() || !tryLoadProjectiles(entity, itemStack, event.shouldConsumeItem())) { // RZMC - play completion sound for successful charging
+                     return;
+                 }
+                 // Paper end - Add EntityLoadCrossbowEvent
