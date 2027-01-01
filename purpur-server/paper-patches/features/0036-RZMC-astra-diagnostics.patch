@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:50:03 +0500
+Subject: [PATCH] RZMC v1.09: Metrics and reporting
+
+
+diff --git a/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java b/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java
+index 1d2322169..523e125c3 100644
+--- a/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java
++++ b/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java
+@@ -82,14 +82,16 @@ public class PaperMSPTCommand {
+     }
+ 
+     private static List<Component> eval(TickData tickData) {
+-        TickData.TickReportData reportData = tickData.generateTickReport(null, System.nanoTime(), MinecraftServer.getServer().tickRateManager().nanosecondsPerTick());
++        long targetNanos = MinecraftServer.getServer().tickRateManager().nanosecondsPerTick();
++        TickData.TickReportData reportData = tickData.generateTickReport(null, System.nanoTime(), targetNanos);
+         double avgD = reportData == null ? 0.0 : reportData.timePerTickData().segmentAll().average() * 1.0E-6D;
+         double minD = reportData == null ? 0.0 : reportData.timePerTickData().segmentAll().least() * 1.0E-6D;
+         double maxD = reportData == null ? 0.0 : reportData.timePerTickData().segmentAll().greatest() * 1.0E-6D;
+-        return Arrays.asList(getColor(avgD), getColor(minD), getColor(maxD));
++        double budgetMillis = targetNanos * 1.0E-6D;
++        return Arrays.asList(getColor(avgD, budgetMillis), getColor(minD, budgetMillis), getColor(maxD, budgetMillis));
+     }
+ 
+-    private static Component getColor(double avg) {
+-        return text(DF.format(avg), avg >= 50 ? RED : avg >= 40 ? YELLOW : GREEN);
++    private static Component getColor(double avg, double budgetMillis) {
++        return text(DF.format(avg), avg >= budgetMillis ? RED : avg >= budgetMillis * 0.8D ? YELLOW : GREEN);
+     }
+ }

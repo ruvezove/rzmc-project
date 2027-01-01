@@ -1,0 +1,222 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:50:03 +0500
+Subject: [PATCH] RZMC v1.09: Metrics and reporting
+
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index f551681..e5f2846 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -248,6 +248,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     private net.kyori.adventure.text.Component motd; // Paper - Adventure
+     private int playerIdleTimeout;
+     private final long[] tickTimesNanos = new long[100];
++    private int lastMeasuredTick;
+     private long aggregatedTickTimesNanos = 0L;
+     private @Nullable KeyPair keyPair;
+     private @Nullable GameProfile singleplayerProfile;
+@@ -1705,6 +1706,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         this.aggregatedTickTimesNanos = this.aggregatedTickTimesNanos - this.tickTimesNanos[tickIndex];
+         this.aggregatedTickTimesNanos += tickTime;
+         this.tickTimesNanos[tickIndex] = tickTime;
++        this.lastMeasuredTick = this.tickCount;
+         this.smoothedTickTimeMillis = this.smoothedTickTimeMillis * 0.8F + (float)tickTime / (float)TimeUtil.NANOSECONDS_PER_MILLISECOND * 0.19999999F;
+         this.logTickMethodTime(nano);
+         profiler.pop();
+@@ -2671,9 +2673,10 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+                 Path levelPath = levelId.resolveAgainst(levelsDir);
+                 Files.createDirectories(levelPath);
+                 level.getValue().saveDebugReport(levelPath);
++                this.dumpGameRules(levelPath.resolve("gamerules.txt"), level.getValue());
+             }
+ 
+-            this.dumpGameRules(output.resolve("gamerules.txt"));
++            this.dumpGameRules(output.resolve("gamerules.txt"), this.overworld());
+             this.dumpClasspath(output.resolve("classpath.txt"));
+             this.dumpMiscStats(output.resolve("stats.txt"));
+             this.dumpThreads(output.resolve("threads.txt"));
+@@ -2689,14 +2692,23 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             output.write(String.format(Locale.ROOT, "pending_tasks: %d\n", this.getPendingTasksCount()));
+             output.write(String.format(Locale.ROOT, "average_tick_time: %f\n", this.getCurrentSmoothedTickTime()));
+             output.write(String.format(Locale.ROOT, "tick_times: %s\n", Arrays.toString(this.tickTimesNanos)));
++            // Retain the legacy ring above. Only the report needs a chronological copy.
++            int count = Math.min(this.lastMeasuredTick, this.tickTimesNanos.length);
++            long[] history = new long[count];
++            for (int i = 0; i < count; i++) {
++                history[i] = this.tickTimesNanos[(this.lastMeasuredTick - count + 1 + i) % this.tickTimesNanos.length];
++            }
++            output.write("average_tick_time_unit: ms (smoothed)\n");
++            output.write("tick_times_count: " + count + "\n");
++            output.write("tick_times_chronological_ns: " + Arrays.toString(history) + "\n");
+             output.write(String.format(Locale.ROOT, "queue: %s\n", Util.backgroundExecutor()));
+         }
+     }
+ 
+-    private void dumpGameRules(final Path path) throws IOException {
++    private void dumpGameRules(final Path path, final ServerLevel level) throws IOException {
+         try (Writer output = Files.newBufferedWriter(path)) {
+             final List<String> entries = Lists.newArrayList();
+-            final GameRules gameRules = this.overworld().getGameRules(); // Paper - per-level GameRules
++            final GameRules gameRules = level.getGameRules();
+             gameRules.visitGameRuleTypes(new GameRuleTypeVisitor() {
+                 @Override
+                 public <T> void visit(final GameRule<T> gameRule) {
+diff --git a/net/minecraft/util/profiling/jfr/Percentiles.java b/net/minecraft/util/profiling/jfr/Percentiles.java
+index 3ed7d3a..2bd502e 100644
+--- a/net/minecraft/util/profiling/jfr/Percentiles.java
++++ b/net/minecraft/util/profiling/jfr/Percentiles.java
+@@ -10,12 +10,20 @@ import java.util.Map;
+ import net.minecraft.util.Util;
+ 
+ public class Percentiles {
+-    public static final ScaleAndIndexes DEFAULT_INDEXES = Quantiles.scale(100).indexes(50, 75, 90, 99);
++    private static final int[] INDEXES = {50, 75, 90, 99};
++    public static final ScaleAndIndexes DEFAULT_INDEXES = Quantiles.scale(100).indexes(INDEXES);
+ 
+     private Percentiles() {
+     }
+ 
+     public static Map<Integer, Double> evaluate(final long[] dataset) {
++        if (dataset.length == 1) {
++            Int2DoubleSortedMap result = new Int2DoubleRBTreeMap(Comparator.reverseOrder());
++            for (int index : INDEXES) {
++                result.put(index, (double)dataset[0]);
++            }
++            return Int2DoubleSortedMaps.unmodifiable(result);
++        }
+         return dataset.length == 0 ? Map.of() : sorted(DEFAULT_INDEXES.compute(dataset));
+     }
+ 
+diff --git a/net/minecraft/util/profiling/jfr/stats/TimedStatSummary.java b/net/minecraft/util/profiling/jfr/stats/TimedStatSummary.java
+index 6de0339..ad01b46 100644
+--- a/net/minecraft/util/profiling/jfr/stats/TimedStatSummary.java
++++ b/net/minecraft/util/profiling/jfr/stats/TimedStatSummary.java
+@@ -1,7 +1,6 @@
+ package net.minecraft.util.profiling.jfr.stats;
+ 
+ import java.time.Duration;
+-import java.util.Comparator;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Optional;
+@@ -16,13 +15,35 @@ public record TimedStatSummary<T extends TimedStat>(
+             return Optional.empty();
+         }
+ 
+-        List<T> sorted = values.stream().sorted(Comparator.comparing(TimedStat::duration)).toList();
+-        Duration totalDuration = sorted.stream().map(TimedStat::duration).reduce(Duration::plus).orElse(Duration.ZERO);
+-        T fastest = (T)sorted.getFirst();
+-        T slowest = (T)sorted.getLast();
+-        T secondSlowest = sorted.size() > 1 ? sorted.get(sorted.size() - 2) : null;
+-        int count = sorted.size();
+-        Map<Integer, Double> percentilesNanos = Percentiles.evaluate(sorted.stream().mapToLong(it -> it.duration().toNanos()).toArray());
++        T fastest = values.getFirst();
++        if (values.size() == 1) {
++            Duration only = fastest.duration();
++            return Optional.of(new TimedStatSummary<>(fastest, fastest, null, 1, Percentiles.evaluate(new long[]{only.toNanos()}), only));
++        }
++
++        T slowest = fastest;
++        T secondSlowest = null;
++        Duration totalDuration = Duration.ZERO;
++        long[] nanos = new long[values.size()];
++        int count = 0;
++        for (T value : values) {
++            Duration duration = value.duration();
++            // Match a stable sort: first minimum, last maximum, penultimate for ties.
++            if (count != 0) {
++                if (duration.compareTo(fastest.duration()) < 0) {
++                    fastest = value;
++                }
++                if (duration.compareTo(slowest.duration()) >= 0) {
++                    secondSlowest = slowest;
++                    slowest = value;
++                } else if (secondSlowest == null || duration.compareTo(secondSlowest.duration()) >= 0) {
++                    secondSlowest = value;
++                }
++            }
++            totalDuration = totalDuration.plus(duration);
++            nanos[count++] = duration.toNanos();
++        }
++        Map<Integer, Double> percentilesNanos = Percentiles.evaluate(nanos);
+         return Optional.of(new TimedStatSummary<>(fastest, slowest, secondSlowest, count, percentilesNanos, totalDuration));
+     }
+ }
+diff --git a/net/minecraft/util/profiling/metrics/profiling/ActiveMetricsRecorder.java b/net/minecraft/util/profiling/metrics/profiling/ActiveMetricsRecorder.java
+index d2a20cc..de4eb88 100644
+--- a/net/minecraft/util/profiling/metrics/profiling/ActiveMetricsRecorder.java
++++ b/net/minecraft/util/profiling/metrics/profiling/ActiveMetricsRecorder.java
+@@ -110,6 +110,11 @@ public class ActiveMetricsRecorder implements MetricsRecorder {
+ 
+     @Override
+     public void endTick() {
++        // The server marks chart paths during the tick, after the initial sampler lookup.
++        // Its added path samplers read the current profiler and have no start callback.
++        if (this.metricsSamplerProvider instanceof ServerMetricsSamplersProvider server && !this.singleTickProfiler.getChartedPaths().isEmpty()) {
++            this.thisTickSamplers = server.samplers(() -> this.singleTickProfiler);
++        }
+         this.sample(MetricSampler.SamplingPhase.END_TICK);
+         if (!this.killSwitch && this.wallTimeSource.getAsLong() <= this.deadlineNano) {
+             this.singleTickProfiler = new ActiveProfiler(this.wallTimeSource, () -> this.currentTick, () -> true);
+diff --git a/net/minecraft/util/profiling/metrics/profiling/ServerMetricsSamplersProvider.java b/net/minecraft/util/profiling/metrics/profiling/ServerMetricsSamplersProvider.java
+index 6b8272a..60cc88b 100644
+--- a/net/minecraft/util/profiling/metrics/profiling/ServerMetricsSamplersProvider.java
++++ b/net/minecraft/util/profiling/metrics/profiling/ServerMetricsSamplersProvider.java
+@@ -89,12 +89,12 @@ public class ServerMetricsSamplersProvider implements MetricsSamplerProvider {
+         private final CentralProcessor processor = this.systemInfo.getHardware().getProcessor();
+         public final int nrOfCpus = this.processor.getLogicalProcessorCount();
+         private long[][] previousCpuLoadTick = this.processor.getProcessorCpuLoadTicks();
+-        private double[] currentLoad = this.processor.getProcessorCpuLoadBetweenTicks(this.previousCpuLoadTick);
++        private double[] currentLoad;
+         private long lastPollMs;
+ 
+         public double loadForCpu(final int i) {
+             long now = System.currentTimeMillis();
+-            if (this.lastPollMs == 0L || this.lastPollMs + 501L < now) {
++            if (this.currentLoad == null || this.lastPollMs + 501L < now) {
+                 this.currentLoad = this.processor.getProcessorCpuLoadBetweenTicks(this.previousCpuLoadTick);
+                 this.previousCpuLoadTick = this.processor.getProcessorCpuLoadTicks();
+                 this.lastPollMs = now;
+diff --git a/net/minecraft/util/profiling/metrics/storage/MetricsPersister.java b/net/minecraft/util/profiling/metrics/storage/MetricsPersister.java
+index 8ef4272..444c1ce 100644
+--- a/net/minecraft/util/profiling/metrics/storage/MetricsPersister.java
++++ b/net/minecraft/util/profiling/metrics/storage/MetricsPersister.java
+@@ -15,7 +15,6 @@ import java.util.Locale;
+ import java.util.Map;
+ import java.util.Set;
+ import java.util.stream.Collectors;
+-import java.util.stream.Stream;
+ import net.minecraft.resources.Identifier;
+ import net.minecraft.util.CsvOutput;
+ import net.minecraft.util.Util;
+@@ -92,10 +91,12 @@ public class MetricsPersister {
+             int firstTick = results.stream().mapToInt(MetricSampler.SamplerResult::getFirstTick).summaryStatistics().getMin();
+             int lastTick = results.stream().mapToInt(MetricSampler.SamplerResult::getLastTick).summaryStatistics().getMax();
+ 
++            Object[] row = new Object[results.size() + 1];
+             for (int tick = firstTick; tick <= lastTick; tick++) {
+-                int finalTick = tick;
+-                Stream<String> valuesStream = results.stream().map(it -> String.valueOf(it.valueAtTick(finalTick)));
+-                Object[] row = Stream.concat(Stream.of(String.valueOf(tick)), valuesStream).toArray(String[]::new);
++                row[0] = String.valueOf(tick);
++                for (int i = 0; i < results.size(); i++) {
++                    row[i + 1] = String.valueOf(results.get(i).valueAtTick(tick));
++                }
+                 csvOutput.writeRow(row);
+             }
+ 
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 65bb158..1bdc9b4 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -2081,7 +2081,8 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     }
+ 
+     public CrashReportCategory fillReportDetails(final CrashReport report) {
+-        CrashReportCategory category = report.addCategory("Affected level", 1);
++        // ServerLevel.fillReportDetails delegates here, adding one frame before the caller.
++        CrashReportCategory category = report.addCategory("Affected level", this instanceof ServerLevel ? 2 : 1);
+         category.setDetail("All players", () -> {
+             List<? extends Player> players = this.players();
+             return players.size() + " total; " + players.stream().map(Player::debugInfo).collect(Collectors.joining(", "));
