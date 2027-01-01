@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:21:41 +0500
+Subject: [PATCH] RZMC v0.41: Optimize fluid crop precipitation and shape work
+
+Port from the previous RZMC source tree; original patches: 0031-RZMC-physics.patch
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 6c035ab..a99c9e2 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -2196,6 +2196,10 @@ public abstract class Entity
+     }
+ 
+     public boolean isInRain() {
++        Level current = this.level();
++        if (current.getClass() == ServerLevel.class && !current.isRaining()) {
++            return false;
++        }
+         BlockPos pos = this.blockPosition();
+         return this.level().isRainingAt(pos) || this.level().isRainingAt(BlockPos.containing(pos.getX(), this.getBoundingBox().maxY, pos.getZ()));
+     }
+diff --git a/net/minecraft/world/entity/EntityFluidInteraction.java b/net/minecraft/world/entity/EntityFluidInteraction.java
+index ed6aa84..b6944fd 100644
+--- a/net/minecraft/world/entity/EntityFluidInteraction.java
++++ b/net/minecraft/world/entity/EntityFluidInteraction.java
+@@ -198,27 +198,35 @@ public class EntityFluidInteraction {
+ 
+     private static class CurrentAccumulator {
+         private double height;
+-        private Vec3 accumulatedCurrent = Vec3.ZERO;
++        private double currentX;
++        private double currentY;
++        private double currentZ;
+         private int currentCount;
+ 
+         public void reset() {
+             this.height = 0.0;
+-            this.accumulatedCurrent = Vec3.ZERO;
++            this.currentX = this.currentY = this.currentZ = 0.0;
+             this.currentCount = 0;
+         }
+ 
+         public void accumulate(final Vec3 flow) {
+-            this.accumulatedCurrent = this.accumulatedCurrent.add(flow);
++            this.currentX += flow.x;
++            this.currentY += flow.y;
++            this.currentZ += flow.z;
+             this.currentCount++;
+         }
+ 
+         public void applyTo(final Entity entity, final double scale) {
+-            if (this.currentCount != 0 && !(this.accumulatedCurrent.lengthSqr() < 1.0E-5F)) {
++            if (this.currentCount == 0) {
++                return;
++            }
++            Vec3 accumulatedCurrent = new Vec3(this.currentX, this.currentY, this.currentZ);
++            if (!(accumulatedCurrent.lengthSqr() < 1.0E-5F)) {
+                 Vec3 impulse;
+                 if (!(entity instanceof Player)) {
+-                    impulse = this.accumulatedCurrent.normalize();
++                    impulse = accumulatedCurrent.normalize();
+                 } else {
+-                    impulse = this.accumulatedCurrent.scale(1.0 / this.currentCount);
++                    impulse = accumulatedCurrent.scale(1.0 / this.currentCount);
+                 }
+ 
+                 Vec3 oldMovement = entity.getDeltaMovement();
+diff --git a/net/minecraft/world/level/block/FarmlandBlock.java b/net/minecraft/world/level/block/FarmlandBlock.java
+index 8ccca84..11652db 100644
+--- a/net/minecraft/world/level/block/FarmlandBlock.java
++++ b/net/minecraft/world/level/block/FarmlandBlock.java
+@@ -173,6 +173,22 @@ public class FarmlandBlock extends Block {
+     }
+ 
+     private static boolean isNearWater(final LevelReader level, final BlockPos pos) {
++        if (level.getClass() == ServerLevel.class) {
++            final ServerLevel world = (ServerLevel) level;
++            final int y = pos.getY();
++            for (int dz = -4; dz <= 4; dz++) {
++                int z = pos.getZ() + dz;
++                for (int dx = -4; dx <= 4; dx++) {
++                    int x = pos.getX() + dx;
++                    final net.minecraft.world.level.chunk.LevelChunk chunk = world.getChunk(x >> 4, z >> 4);
++                    if (chunk.getBlockStateFinal(x, y, z).getFluidState().is(FluidTags.WATER)
++                        || chunk.getBlockStateFinal(x, y + 1, z).getFluidState().is(FluidTags.WATER)) {
++                        return true;
++                    }
++                }
++            }
++            return world.purpurConfig.farmlandGetsMoistFromBelow && world.getFluidState(pos.below()).is(FluidTags.WATER);
++        }
+         // Paper start - Perf: remove abstract block iteration
+         int xOff = pos.getX();
+         int yOff = pos.getY();
+diff --git a/net/minecraft/world/level/block/SugarCaneBlock.java b/net/minecraft/world/level/block/SugarCaneBlock.java
+index 4ad1680..d89d45a 100644
+--- a/net/minecraft/world/level/block/SugarCaneBlock.java
++++ b/net/minecraft/world/level/block/SugarCaneBlock.java
+@@ -90,8 +90,9 @@ public class SugarCaneBlock extends Block implements BonemealableBlock { // Purp
+             BlockPos below = pos.below();
+ 
+             for (Direction direction : Direction.Plane.HORIZONTAL) {
+-                BlockState blockState = level.getBlockState(below.relative(direction));
+-                FluidState fluidState = level.getFluidState(below.relative(direction));
++                BlockPos adjacent = below.relative(direction);
++                BlockState blockState = level.getBlockState(adjacent);
++                FluidState fluidState = level.getFluidState(adjacent);
+                 if (fluidState.is(FluidTags.SUPPORTS_SUGAR_CANE_ADJACENTLY) || blockState.is(BlockTags.SUPPORTS_SUGAR_CANE_ADJACENTLY)) {
+                     return true;
+                 }
+diff --git a/net/minecraft/world/phys/shapes/VoxelShape.java b/net/minecraft/world/phys/shapes/VoxelShape.java
+index cbf479b..5f797c3 100644
+--- a/net/minecraft/world/phys/shapes/VoxelShape.java
++++ b/net/minecraft/world/phys/shapes/VoxelShape.java
+@@ -794,30 +794,26 @@ public abstract class VoxelShape implements ca.spottedleaf.moonrise.patches.coll
+     }
+ 
+     public Optional<Vec3> closestPointTo(final Vec3 point) {
+-        // Paper start - optimise collisions
+         if (this.isEmpty) {
+             return Optional.empty();
+         }
+-
+-        Vec3 ret = null;
+-        double retDistance = Double.MAX_VALUE;
+-
+-        final List<AABB> aabbs = this.toAabbs();
+-        for (int i = 0, len = aabbs.size(); i < len; ++i) {
+-            final AABB aabb = aabbs.get(i);
+-            final double x = Mth.clamp(point.x, aabb.minX, aabb.maxX);
+-            final double y = Mth.clamp(point.y, aabb.minY, aabb.maxY);
+-            final double z = Mth.clamp(point.z, aabb.minZ, aabb.maxZ);
+-
+-            double dist = point.distanceToSqr(x, y, z);
+-            if (dist < retDistance) {
+-                ret = new Vec3(x, y, z);
+-                retDistance = dist;
+-            }
+-        }
+-
+-        return Optional.ofNullable(ret);
+-        // Paper end - optimise collisions
++        double best = Double.MAX_VALUE;
++        double bestX = 0, bestY = 0, bestZ = 0;
++        final List<AABB> boxes = this.toAabbs();
++        for (int i = 0, size = boxes.size(); i < size; i++) {
++            final AABB box = boxes.get(i);
++            final double x = Mth.clamp(point.x, box.minX, box.maxX);
++            final double y = Mth.clamp(point.y, box.minY, box.maxY);
++            final double z = Mth.clamp(point.z, box.minZ, box.maxZ);
++            final double distance = point.distanceToSqr(x, y, z);
++            if (distance < best) {
++                best = distance;
++                bestX = x;
++                bestY = y;
++                bestZ = z;
++            }
++        }
++        return best == Double.MAX_VALUE ? Optional.empty() : Optional.of(new Vec3(bestX, bestY, bestZ));
+     }
+ 
+     public VoxelShape getFaceShape(final Direction direction) {
