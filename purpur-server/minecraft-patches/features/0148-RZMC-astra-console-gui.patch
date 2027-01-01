@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:50:16 +0500
+Subject: [PATCH] RZMC v1.10: Console GUI presentation and history
+
+
+diff --git a/net/minecraft/server/gui/MinecraftServerGui.java b/net/minecraft/server/gui/MinecraftServerGui.java
+index f586d7c..1be4301 100644
+--- a/net/minecraft/server/gui/MinecraftServerGui.java
++++ b/net/minecraft/server/gui/MinecraftServerGui.java
+@@ -44,7 +44,7 @@ public class MinecraftServerGui extends JComponent {
+     // Purpur start - GUI Improvements
+     private final CommandHistory history = new CommandHistory();
+     private String currentCommand = "";
+-    private int historyIndex = 0;
++    private int historyIndex = -1;
+     // Purpur end - GUI Improvements
+ 
+     public static MinecraftServerGui showFrameFor(final DedicatedServer server) {

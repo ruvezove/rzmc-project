@@ -1,6 +1,5 @@
 package org.purpurmc.purpur.gui;
 
-import com.google.common.collect.Sets;
 import javax.swing.UIManager;
 import net.md_5.bungee.api.chat.BaseComponent;
 import net.md_5.bungee.api.chat.TextComponent;
@@ -22,7 +21,24 @@ public class JColorTextPane extends JTextPane {
     }
 
 
+    // Only the fixed GUI palette is cached. Do not retain arbitrary RGB values.
+    private final AttributeSet[] styles = new AttributeSet[GUIColor.values().length * 16];
+
     public void append(String msg) {
+        if (msg != null && msg.indexOf('\u00a7') < 0) {
+            if (msg.isEmpty()) {
+                return;
+            }
+            int plain = DEFAULT_COLOR.ordinal() * 16;
+            AttributeSet attr = this.styles[plain];
+            if (attr != null) {
+                try {
+                    getDocument().insertString(getDocument().getLength(), msg, attr);
+                } catch (BadLocationException ignore) {
+                }
+                return;
+            }
+        }
         // TODO: update to use adventure instead
         BaseComponent[] components = TextComponent.fromLegacyText(DEFAULT_COLOR.getCode() + msg, DEFAULT_COLOR.getChatColor());
         for (BaseComponent component : components) {
@@ -32,38 +48,53 @@ public class JColorTextPane extends JTextPane {
             }
 
             GUIColor guiColor = GUIColor.getColor(component.getColor());
-
-            StyleContext context = StyleContext.getDefaultStyleContext();
-            AttributeSet attr = context.addAttribute(SimpleAttributeSet.EMPTY, StyleConstants.Foreground, guiColor.getColor());
-            attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Bold, component.isBold());
-            attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Italic, component.isItalic());
-            attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Underline, component.isUnderlined());
-            attr = context.addAttribute(attr, StyleConstants.CharacterConstants.StrikeThrough, component.isStrikethrough());
-            //attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Blink, component.isObfuscated()); // no such thing as Blink, sadly
-
+            int flags = (component.isBold() ? 1 : 0) | (component.isItalic() ? 2 : 0)
+                | (component.isUnderlined() ? 4 : 0) | (component.isStrikethrough() ? 8 : 0);
+            int key = guiColor == null ? -1 : guiColor.ordinal() * 16 + flags;
+            AttributeSet attr = key < 0 ? null : this.styles[key];
+            if (attr == null) {
+                java.awt.Color foreground = guiColor == null ? component.getColor().getColor() : guiColor.getColor();
+                StyleContext context = StyleContext.getDefaultStyleContext();
+                attr = context.addAttribute(SimpleAttributeSet.EMPTY, StyleConstants.Foreground, foreground);
+                attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Bold, component.isBold());
+                attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Italic, component.isItalic());
+                attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Underline, component.isUnderlined());
+                attr = context.addAttribute(attr, StyleConstants.CharacterConstants.StrikeThrough, component.isStrikethrough());
+                if (key >= 0) {
+                    this.styles[key] = attr;
+                }
+            }
             try {
                 int pos = getDocument().getLength();
                 getDocument().insertString(pos, text, attr);
 
                 if (component.isObfuscated()) {
                     // dirty hack to blink some text
-                    Blink blink = new Blink(pos, text.length(), attr, context.addAttribute(attr, StyleConstants.Foreground, getBackground()));
-                    BLINKS.add(blink);
+                    Blink blink = new Blink(pos, text.length(), attr, StyleContext.getDefaultStyleContext().addAttribute(attr, StyleConstants.Foreground, getBackground()));
+                    if (this.blinks == null) {
+                        this.blinks = new java.util.ArrayList<>();
+                        BLINKING_PANES.add(this);
+                        BLINK_TIMER.start();
+                    }
+                    this.blinks.add(blink);
                 }
             } catch (BadLocationException ignore) {
             }
         }
     }
 
-    private static final Set<Blink> BLINKS = Sets.newHashSet();
+    // Spans belong to their pane. The shared EDT timer must not keep discarded panes alive.
+    private java.util.List<Blink> blinks;
+    private static final Set<JColorTextPane> BLINKING_PANES = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     private static boolean SYNC_BLINK;
-
-    static {
-        new Timer(500, e -> {
-            SYNC_BLINK = !SYNC_BLINK;
-            BLINKS.forEach(Blink::blink);
-        }).start();
-    }
+    private static final Timer BLINK_TIMER = new Timer(500, e -> {
+        if (BLINKING_PANES.isEmpty()) {
+            ((Timer)e.getSource()).stop();
+            return;
+        }
+        SYNC_BLINK = !SYNC_BLINK;
+        BLINKING_PANES.forEach(pane -> pane.blinks.forEach(Blink::blink));
+    });
 
     public class Blink {
         private final int start, length;

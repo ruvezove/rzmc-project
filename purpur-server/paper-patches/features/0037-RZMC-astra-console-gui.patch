@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:50:16 +0500
+Subject: [PATCH] RZMC v1.10: Console GUI presentation and history
+
+
+diff --git a/src/main/java/io/papermc/paper/adventure/PaperAdventure.java b/src/main/java/io/papermc/paper/adventure/PaperAdventure.java
+index 401353b63..2ae2b2ad8 100644
+--- a/src/main/java/io/papermc/paper/adventure/PaperAdventure.java
++++ b/src/main/java/io/papermc/paper/adventure/PaperAdventure.java
+@@ -65,7 +65,7 @@ import org.jetbrains.annotations.Nullable;
+ import static java.util.Objects.requireNonNull;
+ 
+ public final class PaperAdventure {
+-    private static final Pattern LOCALIZATION_PATTERN = Pattern.compile("%(?:(\\d+)\\$)?s");
++    private static final Pattern LOCALIZATION_PATTERN = Pattern.compile("%(?:%|(?:(\\d+)\\$)?s)");
+     public static final ComponentFlattener FLATTENER = ComponentFlattener.basic().toBuilder()
+         .complexMapper(TranslatableComponent.class, (translatable, consumer) -> {
+             final Language language = Language.getInstance();
+@@ -88,6 +88,11 @@ public final class PaperAdventure {
+                     consumer.accept(Component.text(translated.substring(lastIdx, matcher.start())));
+                 }
+                 lastIdx = matcher.end();
++                // A literal percent in a translation consumes no argument.
++                if (translated.charAt(matcher.start() + 1) == '%') {
++                    consumer.accept(Component.text("%"));
++                    continue;
++                }
+ 
+                 final @Nullable String argIdx = matcher.group(1);
+                 // calculate argument position
