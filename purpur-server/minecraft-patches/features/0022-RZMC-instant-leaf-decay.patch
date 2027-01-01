@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:45:30 +0500
+Subject: [PATCH] RZMC v0.01: Fix instant leaf decay after distance updates
+
+Backport reference: https://github.com/PurpurMC/Purpur/pull/1854
+
+diff --git a/net/minecraft/world/level/block/LeavesBlock.java b/net/minecraft/world/level/block/LeavesBlock.java
+index 186492b..40332ae 100644
+--- a/net/minecraft/world/level/block/LeavesBlock.java
++++ b/net/minecraft/world/level/block/LeavesBlock.java
+@@ -63,10 +63,10 @@ public class LeavesBlock extends Block implements SimpleWaterloggedBlock {
+     @Override
+     protected void randomTick(final BlockState state, final ServerLevel level, final BlockPos pos, final RandomSource random) {
+         // Purpur start - Instant leaves decay
+-        if (!level.purpurConfig.leavesInstantDecay) checkDecay(state, level, pos, random);
++        if (!level.purpurConfig.leavesInstantDecay) checkDecay(state, level, pos);
+     }
+ 
+-    private void checkDecay(final BlockState state, final ServerLevel level, final BlockPos pos, final RandomSource random) {
++    private void checkDecay(final BlockState state, final ServerLevel level, final BlockPos pos) {
+         // Purpur end - Instant leaves decay
+         if (this.decaying(state)) {
+             // CraftBukkit start
+@@ -89,7 +89,13 @@ public class LeavesBlock extends Block implements SimpleWaterloggedBlock {
+     @Override
+     protected void tick(final BlockState state, final ServerLevel level, final BlockPos pos, final RandomSource random) {
+         level.setBlockAndUpdate(pos, updateDistance(state, level, pos));
+-        if (level.purpurConfig.leavesInstantDecay) checkDecay(state, level, pos, random); // Purpur - Instant leaves decay
++        // RZMC - Check the updated leaf state after the scheduled distance update.
++        if (level.purpurConfig.leavesInstantDecay) {
++            final BlockState updated = level.getBlockState(pos);
++            if (updated.is(this)) {
++                checkDecay(updated, level, pos);
++            }
++        }
+     }
+ 
+     @Override
