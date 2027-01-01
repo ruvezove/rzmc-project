@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:23:11 +0500
+Subject: [PATCH] RZMC v0.47: Restore bell target and clamped provider
+ correctness
+
+Port from the previous RZMC source tree; original patches: 0115-RZMC-051-audit-014.patch, 0116-RZMC-051-audit-121.patch
+
+diff --git a/net/minecraft/util/valueproviders/ClampedInt.java b/net/minecraft/util/valueproviders/ClampedInt.java
+index 389e9c9..e9158ba 100644
+--- a/net/minecraft/util/valueproviders/ClampedInt.java
++++ b/net/minecraft/util/valueproviders/ClampedInt.java
+@@ -33,12 +33,12 @@ public record ClampedInt(IntProvider source, @Override int minInclusive, @Overri
+ 
+     @Override
+     public int minInclusive() {
+-        return Math.max(this.minInclusive, this.source.minInclusive());
++        return Mth.clamp(this.source.minInclusive(), this.minInclusive, this.maxInclusive);
+     }
+ 
+     @Override
+     public int maxInclusive() {
+-        return Math.min(this.maxInclusive, this.source.maxInclusive());
++        return Mth.clamp(this.source.maxInclusive(), this.minInclusive, this.maxInclusive);
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/level/block/entity/BellBlockEntity.java b/net/minecraft/world/level/block/entity/BellBlockEntity.java
+index 638a5ef..725592a 100644
+--- a/net/minecraft/world/level/block/entity/BellBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BellBlockEntity.java
+@@ -138,7 +138,12 @@ public class BellBlockEntity extends BlockEntity {
+ 
+     private static void makeRaidersGlow(final Level level, final BlockPos blockPos, final List<LivingEntity> nearbyEntities) {
+         // Paper start - call bell resonate event and bell reveal raider event
+-        final List<org.bukkit.entity.LivingEntity> inRangeRaiders = nearbyEntities.stream().filter(e -> isRaiderWithinRange(blockPos, e)).map(e -> (org.bukkit.entity.LivingEntity) e.getBukkitEntity()).toList();
++        final List<org.bukkit.entity.LivingEntity> inRangeRaiders = new java.util.ArrayList<>();
++        for (LivingEntity entity : nearbyEntities) {
++            if (isRaiderWithinRange(blockPos, entity)) {
++                inRangeRaiders.add((org.bukkit.entity.LivingEntity) entity.getBukkitEntity());
++            }
++        }
+         org.bukkit.craftbukkit.event.CraftEventFactory.handleBellResonateEvent(level, blockPos, inRangeRaiders).forEach(e -> glow(e, blockPos));
+         // Paper end - call bell resonate event and bell reveal raider event
+     }
+@@ -178,8 +183,11 @@ public class BellBlockEntity extends BlockEntity {
+     }
+ 
+     private static void glow(LivingEntity raider, @org.jspecify.annotations.Nullable BlockPos pos) {
+-        if (pos != null && !new io.papermc.paper.event.block.BellRevealRaiderEvent(org.bukkit.craftbukkit.block.CraftBlock.at(raider.level(), pos), (org.bukkit.entity.Raider) raider.getBukkitEntity()).callEvent())
++        // BellResonateEvent accepts any living entity. Only raiders have the legacy reveal event.
++        if (pos != null && raider.getBukkitEntity() instanceof org.bukkit.entity.Raider bukkitRaider
++            && !new io.papermc.paper.event.block.BellRevealRaiderEvent(org.bukkit.craftbukkit.block.CraftBlock.at(raider.level(), pos), bukkitRaider).callEvent()) {
+             return;
++        }
+         // Paper end - Add BellRevealRaiderEvent
+         raider.addEffect(new MobEffectInstance(MobEffects.GLOWING, 60));
+     }
