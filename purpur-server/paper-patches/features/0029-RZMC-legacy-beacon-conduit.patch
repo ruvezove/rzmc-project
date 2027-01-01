@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:30:42 +0500
+Subject: [PATCH] RZMC v0.72: Restore beacon and conduit world-dependent ranges
+
+Port from the previous RZMC source tree; original patches: 0409-RZMC-Astra-W128.patch, 0410-RZMC-Astra-W129.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftBeacon.java b/src/main/java/org/bukkit/craftbukkit/block/CraftBeacon.java
+index ddda4d152..33f422061 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftBeacon.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftBeacon.java
+@@ -150,7 +150,7 @@ public class CraftBeacon extends CraftBlockEntityState<BeaconBlockEntity> implem
+     // Paper start
+     @Override
+     public double getEffectRange() {
+-        return this.getSnapshot().getEffectRange();
++        return this.getSnapshot().getEffectRange(this.isPlaced() ? this.world.getHandle() : null);
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftConduit.java b/src/main/java/org/bukkit/craftbukkit/block/CraftConduit.java
+index fea0e6830..4c911e98c 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftConduit.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftConduit.java
+@@ -133,7 +133,7 @@ public class CraftConduit extends CraftBlockEntityState<ConduitBlockEntity> impl
+ 
+     @Override
+     public BoundingBox getHuntingArea() {
+-        AABB bounds = ConduitBlockEntity.getDestroyRangeAABB(this.getPosition());
++        AABB bounds = ConduitBlockEntity.getDestroyRangeAABB(this.getPosition(), this.isPlaced() ? this.world.getHandle() : null);
+         return new BoundingBox(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ);
+     }
+ }

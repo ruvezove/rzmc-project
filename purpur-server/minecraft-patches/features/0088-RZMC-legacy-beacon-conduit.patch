@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:30:42 +0500
+Subject: [PATCH] RZMC v0.72: Restore beacon and conduit world-dependent ranges
+
+Port from the previous RZMC source tree; original patches: 0409-RZMC-Astra-W128.patch, 0410-RZMC-Astra-W129.patch
+
+diff --git a/net/minecraft/world/level/block/entity/BeaconBlockEntity.java b/net/minecraft/world/level/block/entity/BeaconBlockEntity.java
+index c7b3d34..a458c5b 100644
+--- a/net/minecraft/world/level/block/entity/BeaconBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BeaconBlockEntity.java
+@@ -139,14 +139,20 @@ public class BeaconBlockEntity extends BlockEntity implements MenuProvider, Name
+     private double effectRange = -1;
+ 
+     public double getEffectRange() {
++        return this.getEffectRange(this.level);
++    }
++
++    // Craft snapshots have no level of their own. Resolve tier defaults against
++    // the owning world without attaching a live level to the snapshot.
++    public double getEffectRange(final @Nullable Level level) {
+         if (this.effectRange < 0) {
+             // Purpur start - Beacon Activation Range Configurable
+-            if (this.level != null) {
++            if (level != null) {
+                 switch (this.levels) {
+-                    case 1: return this.level.purpurConfig.beaconLevelOne;
+-                    case 2: return this.level.purpurConfig.beaconLevelTwo;
+-                    case 3: return this.level.purpurConfig.beaconLevelThree;
+-                    case 4: return this.level.purpurConfig.beaconLevelFour;
++                    case 1: return level.purpurConfig.beaconLevelOne;
++                    case 2: return level.purpurConfig.beaconLevelTwo;
++                    case 3: return level.purpurConfig.beaconLevelThree;
++                    case 4: return level.purpurConfig.beaconLevelFour;
+                 }
+             }
+             // Purpur end - Beacon Activation Range Configurable
+diff --git a/net/minecraft/world/level/block/entity/ConduitBlockEntity.java b/net/minecraft/world/level/block/entity/ConduitBlockEntity.java
+index 30d6462..c3c020f 100644
+--- a/net/minecraft/world/level/block/entity/ConduitBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/ConduitBlockEntity.java
+@@ -240,7 +240,7 @@ public class ConduitBlockEntity extends BlockEntity {
+         return getDestroyRangeAABB(worldPosition, null);
+     }
+ 
+-    private static AABB getDestroyRangeAABB(final BlockPos worldPosition, final Level level) {
++    public static AABB getDestroyRangeAABB(final BlockPos worldPosition, final @Nullable Level level) {
+         // Purpur end - Conduit behavior configuration
+         return new AABB(worldPosition).inflate(level == null ? 8.0 : level.purpurConfig.conduitDamageDistance); // Purpur - Conduit behavior configuration
+     }
