@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:19:55 +0500
+Subject: [PATCH] RZMC v0.35: Preserve world player and server data during
+ saves
+
+Port from the previous RZMC source tree; original patches: 0009-RZMC-persistence.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index c9f0060b9..d0ecea9ab 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -1345,11 +1345,16 @@ public final class CraftServer implements Server {
+             return false;
+         }
+ 
+-        try {
+-            if (save) {
++        if (save) {
++            try {
+                 handle.save(null, true, false); // Paper - Fix saving in unloadWorld
++            } catch (Exception error) {
++                this.getLogger().log(Level.SEVERE, "Cannot save world " + world.getName() + " before unload", error);
++                return false;
+             }
++        }
+ 
++        try {
+             handle.getChunkSource().close(save);
+             io.papermc.paper.FeatureHooks.closeEntityManager(handle, save); // SPIGOT-6722: close entityManager // Paper - chunk system
+         } catch (Exception ex) {
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 9d0e76bf5..c7a3d4cf1 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -1198,9 +1198,11 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+         boolean oldSave = this.world.noSave;
+ 
+         this.world.noSave = false;
+-        this.world.save(null, flush, false);
+-
+-        this.world.noSave = oldSave;
++        try {
++            this.world.save(null, flush, false);
++        } finally {
++            this.world.noSave = oldSave;
++        }
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/structure/CraftStructureManager.java b/src/main/java/org/bukkit/craftbukkit/structure/CraftStructureManager.java
+index b9b750f06..424a7341f 100644
+--- a/src/main/java/org/bukkit/craftbukkit/structure/CraftStructureManager.java
++++ b/src/main/java/org/bukkit/craftbukkit/structure/CraftStructureManager.java
+@@ -150,8 +150,25 @@ public class CraftStructureManager implements StructureManager {
+         Preconditions.checkArgument(file != null, "file cannot be null");
+         Preconditions.checkArgument(structure != null, "structure cannot be null");
+ 
+-        FileOutputStream fileoutputstream = new FileOutputStream(file);
+-        this.saveStructure(fileoutputstream, structure);
++        Path target = file.toPath().toAbsolutePath();
++        if (Files.isSymbolicLink(target)) {
++            throw new IOException("Expected regular destination file");
++        }
++        Path temporary = Files.createTempFile(target.getParent(), ".rzmc-structure-", ".nbt.tmp");
++        try {
++            try (OutputStream output = Files.newOutputStream(temporary)) {
++                this.saveStructure(output, structure);
++            }
++            Files.move(temporary, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
++                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
++        } catch (IOException | RuntimeException | Error failure) {
++            try {
++                Files.deleteIfExists(temporary);
++            } catch (IOException | RuntimeException cleanup) {
++                if (failure != cleanup) failure.addSuppressed(cleanup);
++            }
++            throw failure;
++        }
+     }
+ 
+     @Override

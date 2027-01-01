@@ -1,0 +1,282 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:19:55 +0500
+Subject: [PATCH] RZMC v0.35: Preserve world player and server data during
+ saves
+
+Port from the previous RZMC source tree; original patches: 0027-RZMC-persistence.patch
+
+diff --git a/net/minecraft/server/PlayerAdvancements.java b/net/minecraft/server/PlayerAdvancements.java
+index 24f297e..c3e7d06 100644
+--- a/net/minecraft/server/PlayerAdvancements.java
++++ b/net/minecraft/server/PlayerAdvancements.java
+@@ -134,8 +134,23 @@ public class PlayerAdvancements {
+         try {
+             FileUtil.createDirectoriesSafe(this.playerSavePath.getParent());
+ 
+-            try (Writer outputWriter = Files.newBufferedWriter(this.playerSavePath, StandardCharsets.UTF_8)) {
+-                GSON.toJson(json, GSON.newJsonWriter(outputWriter));
++            Path destination = this.playerSavePath;
++            if (Files.isSymbolicLink(destination)) {
++                throw new IOException("Expected regular destination file");
++            }
++            Path next = Files.createTempFile(destination.getParent(), ".rzmc-", ".json.tmp");
++            try {
++                try (Writer outputWriter = Files.newBufferedWriter(next, StandardCharsets.UTF_8)) {
++                    GSON.toJson(json, GSON.newJsonWriter(outputWriter));
++                }
++                Files.move(next, destination, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
++            } catch (Throwable error) {
++                try {
++                    Files.deleteIfExists(next);
++                } catch (Throwable cleanup) {
++                    if (error != cleanup) error.addSuppressed(cleanup);
++                }
++                throw error;
+             }
+         } catch (IOException | JsonIOException e) {
+             LOGGER.error("Couldn't save player advancements to {}", this.playerSavePath, e);
+@@ -194,7 +209,7 @@ public class PlayerAdvancements {
+                 holder.value().display().ifPresent(display -> {
+                     // Paper start - Add Adventure message to PlayerAdvancementDoneEvent
+                     if (event.message() != null && this.player.level().getGameRules().get(GameRules.SHOW_ADVANCEMENT_MESSAGES)) {
+-                        if (org.purpurmc.purpur.PurpurConfig.advancementOnlyBroadcastToAffectedPlayer) this.player.sendMessage(message); else // Purpur - Configurable broadcast settings
++                        if (org.purpurmc.purpur.PurpurConfig.advancementOnlyBroadcastToAffectedPlayer) this.player.sendMessage(event.message()); else // Purpur - Configurable broadcast settings; RZMC - use final event message
+                         this.playerList.broadcastSystemMessage(io.papermc.paper.adventure.PaperAdventure.asVanilla(event.message()), false);
+                         // Paper end
+                     }
+diff --git a/net/minecraft/server/dedicated/Settings.java b/net/minecraft/server/dedicated/Settings.java
+index 178f750..aae1618 100644
+--- a/net/minecraft/server/dedicated/Settings.java
++++ b/net/minecraft/server/dedicated/Settings.java
+@@ -79,46 +79,47 @@ public abstract class Settings<T extends Settings<T>> {
+             }
+             // CraftBukkit end
+             // Paper start - allow skipping server.properties comments
+-            java.io.OutputStream outputstream = Files.newOutputStream(output);
+-            java.io.BufferedOutputStream bufferedOutputStream = !skipComments ? new java.io.BufferedOutputStream(outputstream) : new java.io.BufferedOutputStream(outputstream) {
+-                private boolean isRightAfterNewline = true; // If last written char was newline
+-                private boolean isComment = false; // Are we writing comment currently?
+-
+-                @Override
+-                public void write(byte[] b) throws IOException {
+-                    this.write(b, 0, b.length);
+-                }
++            try (java.io.OutputStream outputstream = Files.newOutputStream(output)) {
++                java.io.BufferedOutputStream bufferedOutputStream = !skipComments ? new java.io.BufferedOutputStream(outputstream) : new java.io.BufferedOutputStream(outputstream) {
++                    private boolean isRightAfterNewline = true; // If last written char was newline
++                    private boolean isComment = false; // Are we writing comment currently?
++
++                    @Override
++                    public void write(byte[] b) throws IOException {
++                        this.write(b, 0, b.length);
++                    }
+ 
+-                @Override
+-                public void write(byte[] bbuf, int off, int len) throws IOException {
+-                    int latest_offset = off; // The latest offset, updated when comment ends
+-                    for (int index = off; index < off + len; ++index ) {
+-                        byte c = bbuf[index];
+-                        boolean isNewline = (c == '\n' || c == '\r');
+-                        if (isNewline && this.isComment) {
+-                            // Comment has ended
+-                            this.isComment = false;
+-                            latest_offset = index+1;
+-                        }
+-                        if (c == '#' && this.isRightAfterNewline) {
+-                            this.isComment = true;
+-                            if (index != latest_offset) {
+-                                // We got some non-comment data earlier
+-                                super.write(bbuf, latest_offset, index-latest_offset);
++                    @Override
++                    public void write(byte[] bbuf, int off, int len) throws IOException {
++                        int latest_offset = off; // The latest offset, updated when comment ends
++                        for (int index = off; index < off + len; ++index ) {
++                            byte c = bbuf[index];
++                            boolean isNewline = (c == '\n' || c == '\r');
++                            if (isNewline && this.isComment) {
++                                // Comment has ended
++                                this.isComment = false;
++                                latest_offset = index+1;
+                             }
+-                        }
+-                        this.isRightAfterNewline = isNewline; // Store for next iteration
++                            if (c == '#' && this.isRightAfterNewline) {
++                                this.isComment = true;
++                                if (index != latest_offset) {
++                                    // We got some non-comment data earlier
++                                    super.write(bbuf, latest_offset, index-latest_offset);
++                                }
++                            }
++                            this.isRightAfterNewline = isNewline; // Store for next iteration
+ 
++                        }
++                        if (latest_offset < off+len && !this.isComment) {
++                            // We have some unwritten data, that isn't part of a comment
++                            super.write(bbuf, latest_offset, (off + len) - latest_offset);
++                        }
+                     }
+-                    if (latest_offset < off+len && !this.isComment) {
+-                        // We have some unwritten data, that isn't part of a comment
+-                        super.write(bbuf, latest_offset, (off + len) - latest_offset);
+-                    }
+-                }
+-            };
+-            java.io.BufferedWriter os = new java.io.BufferedWriter(new java.io.OutputStreamWriter(bufferedOutputStream, java.nio.charset.StandardCharsets.UTF_8.newEncoder()));
+-            // Paper end - allow skipping server.properties comments
+-            this.properties.store(os, "Minecraft server properties");
++                };
++                java.io.BufferedWriter os = new java.io.BufferedWriter(new java.io.OutputStreamWriter(bufferedOutputStream, java.nio.charset.StandardCharsets.UTF_8.newEncoder()));
++                // Paper end - allow skipping server.properties comments
++                this.properties.store(os, "Minecraft server properties");
++            }
+         } catch (IOException e) {
+             LOGGER.error("Failed to store properties to file: {}", output);
+         }
+diff --git a/net/minecraft/stats/ServerStatsCounter.java b/net/minecraft/stats/ServerStatsCounter.java
+index f5beb00..f5ca463 100644
+--- a/net/minecraft/stats/ServerStatsCounter.java
++++ b/net/minecraft/stats/ServerStatsCounter.java
+@@ -93,8 +93,23 @@ public class ServerStatsCounter extends StatsCounter {
+         try {
+             FileUtil.createDirectoriesSafe(this.file.getParent());
+ 
+-            try (Writer writer = Files.newBufferedWriter(this.file, StandardCharsets.UTF_8)) {
+-                GSON.toJson(this.toJson(), GSON.newJsonWriter(writer));
++            Path destination = this.file;
++            if (Files.isSymbolicLink(destination)) {
++                throw new IOException("Expected regular destination file");
++            }
++            Path next = Files.createTempFile(destination.getParent(), ".rzmc-", ".json.tmp");
++            try {
++                try (Writer writer = Files.newBufferedWriter(next, StandardCharsets.UTF_8)) {
++                    GSON.toJson(this.toJson(), GSON.newJsonWriter(writer));
++                }
++                Files.move(next, destination, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
++            } catch (Throwable error) {
++                try {
++                    Files.deleteIfExists(next);
++                } catch (Throwable cleanup) {
++                    if (error != cleanup) error.addSuppressed(cleanup);
++                }
++                throw error;
+             }
+         } catch (IOException | JsonIOException e) {
+             LOGGER.error("Couldn't save stats to {}", this.file, e);
+diff --git a/net/minecraft/util/Util.java b/net/minecraft/util/Util.java
+index 9a27854..6dcea96 100644
+--- a/net/minecraft/util/Util.java
++++ b/net/minecraft/util/Util.java
+@@ -958,6 +958,23 @@ public class Util {
+     }
+ 
+     public static boolean safeReplaceOrMoveFile(final Path targetPath, final Path newPath, final Path backupPath, final boolean noRollback) {
++        if (noRollback) {
++            if (!Files.isRegularFile(newPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
++                LOGGER.error("Recovery source is not a regular file: {}", newPath);
++                return false;
++            }
++            try {
++                if (Files.exists(targetPath)) {
++                    Files.copy(targetPath, backupPath);
++                }
++                Files.move(newPath, targetPath, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
++                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
++                return true;
++            } catch (IOException failure) {
++                LOGGER.error("Failed to restore {}", targetPath, failure);
++                return false;
++            }
++        }
+         if (Files.exists(targetPath)
+             && !runWithRetries(
+                 10, "create backup " + backupPath, createDeleter(backupPath), createRenamer(targetPath, backupPath), createFileCreatedCheck(backupPath)
+diff --git a/net/minecraft/world/level/storage/LevelStorageSource.java b/net/minecraft/world/level/storage/LevelStorageSource.java
+index 4bcec74..46d7dc6 100644
+--- a/net/minecraft/world/level/storage/LevelStorageSource.java
++++ b/net/minecraft/world/level/storage/LevelStorageSource.java
+@@ -587,7 +587,9 @@ public class LevelStorageSource {
+                 LevelStorageSource.LOGGER.warn("Failed to load world data from {}", this.levelDirectory.dataFile(), e);
+                 LevelStorageSource.LOGGER.info("Attempting to use fallback {}", this.levelDirectory.oldDataFile());
+                 unfixedDataTag = this.getUnfixedDataTag(true);
+-                this.restoreLevelDataFromOld();
++                if (!this.restoreLevelDataFromOld()) {
++                    LevelStorageSource.LOGGER.error("Read fallback world data but failed to restore primary data file {}", this.levelDirectory.dataFile());
++                }
+             }
+ 
+             return unfixedDataTag;
+diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
+index 1398fbb..f140206 100644
+--- a/net/minecraft/world/level/storage/SavedDataStorage.java
++++ b/net/minecraft/world/level/storage/SavedDataStorage.java
+@@ -46,6 +46,20 @@ public class SavedDataStorage implements AutoCloseable {
+     private final Path dataFolder;
+     private CompletableFuture<?> pendingWriteFuture = CompletableFuture.completedFuture(null);
+     private boolean closed;
++    private final java.util.concurrent.ConcurrentHashMap<SavedDataType<?>, IOException> writeFailures = new java.util.concurrent.ConcurrentHashMap<>();
++
++    private void restoreDirty(final java.util.Collection<SavedDataType<?>> types) {
++        for (SavedDataType<?> type : types) {
++            Optional<SavedData> current = this.cache.get(type);
++            if (current != null) current.ifPresent(data -> data.setDirty(true));
++        }
++    }
++
++    private void checkWriteFailures() {
++        for (IOException failure : this.writeFailures.values()) {
++            throw new java.io.UncheckedIOException(failure);
++        }
++    }
+ 
+     public SavedDataStorage(final Path dataFolder, final DataFixer fixerUpper, final HolderLookup.Provider registries) {
+         this.fixerUpper = fixerUpper;
+@@ -148,9 +162,10 @@ public class SavedDataStorage implements AutoCloseable {
+             throw new IllegalStateException("Trying to schedule save when SavedDataStorage is already closed");
+         }
+ 
++        if (!this.writeFailures.isEmpty()) this.restoreDirty(this.writeFailures.keySet());
+         Map<SavedDataType<?>, CompoundTag> tagsToSave = this.collectDirtyTagsToSave();
+         if (tagsToSave.isEmpty()) {
+-            return CompletableFuture.completedFuture(null);
++            return this.pendingWriteFuture.copy().thenRun(this::checkWriteFailures);
+         }
+ 
+         int threads = Util.maxAllowedExecutorThreads();
+@@ -182,16 +197,21 @@ public class SavedDataStorage implements AutoCloseable {
+                 );
+         }
+ 
+-        return this.pendingWriteFuture;
++        return this.pendingWriteFuture.copy().thenRun(this::checkWriteFailures);
+     }
+ 
+     private Map<SavedDataType<?>, CompoundTag> collectDirtyTagsToSave() {
+         Map<SavedDataType<?>, CompoundTag> tagsToSave = new Object2ObjectArrayMap<>();
+         RegistryOps<Tag> ops = this.registries.createSerializationContext(NbtOps.INSTANCE);
+-        this.cache.forEach((type, optional) -> optional.filter(SavedData::isDirty).ifPresent(data -> {
+-            tagsToSave.put(type, this.encodeUnchecked(type, data, ops));
+-            data.setDirty(false);
+-        }));
++        try {
++            this.cache.forEach((type, optional) -> optional.filter(SavedData::isDirty).ifPresent(data -> {
++                tagsToSave.put(type, this.encodeUnchecked(type, data, ops));
++                data.setDirty(false);
++            }));
++        } catch (RuntimeException | Error failure) {
++            this.restoreDirty(tagsToSave.keySet());
++            throw failure;
++        }
+         return tagsToSave;
+     }
+ 
+@@ -209,7 +229,9 @@ public class SavedDataStorage implements AutoCloseable {
+         try {
+             FileUtil.createDirectoriesSafe(path.getParent());
+             NbtIo.writeCompressed(tag, path);
++            if (!this.writeFailures.isEmpty()) this.writeFailures.remove(type);
+         } catch (IOException e) {
++            this.writeFailures.put(type, e);
+             LOGGER.error("Could not save data to {}", path.getFileName(), e);
+         }
+     }
