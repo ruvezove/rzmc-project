@@ -122,7 +122,11 @@ public class PurpurWorldConfig {
     private Map<String, Object> getMap(String path, Map<String, Object> def) {
         final Map<String, Object> fallback = PurpurConfig.getMap("world-settings.default." + path, def);
         final Map<String, Object> value = PurpurConfig.getMap("world-settings." + worldName + "." + path, null);
-        return value.isEmpty() ? fallback : value;
+        // RZMC - retain built-in and default-world values for missing per-world keys.
+        final Map<String, Object> result = new HashMap<>(def);
+        result.putAll(fallback);
+        result.putAll(value);
+        return result;
     }
 
     public float armorstandStepHeight = 0.0F;
@@ -403,6 +407,12 @@ public class PurpurWorldConfig {
         minecartControllableFallDamage = getBoolean("gameplay-mechanics.minecart.controllable.fall-damage", minecartControllableFallDamage);
         minecartControllableBaseSpeed = getDouble("gameplay-mechanics.minecart.controllable.base-speed", minecartControllableBaseSpeed);
         ConfigurationSection section = getConfigurationSection("gameplay-mechanics.minecart.controllable.block-speed");
+        if (section == null) {
+            set("gameplay-mechanics.minecart.controllable.block-speed.grass_block", 0.3D);
+            set("gameplay-mechanics.minecart.controllable.block-speed.stone", 0.5D);
+            section = getConfigurationSection("gameplay-mechanics.minecart.controllable.block-speed");
+        }
+        minecartControllableBlockSpeeds.clear();
         if (section != null) {
             for (String key : section.getKeys(false)) {
                 Block block = BuiltInRegistries.BLOCK.getValue(Identifier.parse(key));
@@ -410,9 +420,6 @@ public class PurpurWorldConfig {
                     minecartControllableBlockSpeeds.put(block, section.getDouble(key, minecartControllableBaseSpeed));
                 }
             }
-        } else {
-            set("gameplay-mechanics.minecart.controllable.block-speed.grass_block", 0.3D);
-            set("gameplay-mechanics.minecart.controllable.block-speed.stone", 0.5D);
         }
         poweredRailBoostModifier = getDouble("gameplay-mechanics.minecart.powered-rail.boost-modifier", poweredRailBoostModifier);
     }
@@ -701,6 +708,7 @@ public class PurpurWorldConfig {
 
     public List<Block> doorRequiresRedstone = new ArrayList<>();
     private void doorSettings() {
+        doorRequiresRedstone.clear();
         getList("blocks.door.requires-redstone", new ArrayList<String>()).forEach(key -> {
             Block block = BuiltInRegistries.BLOCK.getValue(Identifier.parse(key.toString()));
             if (!block.defaultBlockState().isAir()) {
@@ -2754,6 +2762,7 @@ public class PurpurWorldConfig {
             set.add("minecraft:pitcher_crop");
             set("mobs.ravager.griefable-blocks", new ArrayList<>(set));
         }
+        ravagerGriefableBlocks.clear();
         getList("mobs.ravager.griefable-blocks", defaultRavagerGriefableBlocks).forEach(key -> {
             Block block = BuiltInRegistries.BLOCK.getValue(Identifier.parse(key.toString()));
             if (!block.defaultBlockState().isAir()) {

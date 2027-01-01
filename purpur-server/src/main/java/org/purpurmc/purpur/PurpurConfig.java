@@ -269,7 +269,8 @@ public class PurpurConfig {
     public static String commandTPSBarTextColorMedium = "<gradient:#ffff55:#ffaa00><text></gradient>";
     public static String commandTPSBarTextColorLow = "<gradient:#ff5555:#aa0000><text></gradient>";
     public static int commandTPSBarTickInterval = 20;
-    public static String commandCompassBarTitle = "S  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  SW  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  W  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  NW  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  N  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  NE  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  E  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  SE  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  S  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  SW  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  W  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  NW  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  N  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  NE  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  E  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  SE  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  ";
+    private static final String DEFAULT_COMPASS_BAR_TITLE = "S  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  SW  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  W  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  NW  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  N  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  NE  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  E  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  SE  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  S  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  SW  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  W  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  NW  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  N  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  NE  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  E  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  SE  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  \u25C8  \u00B7  ";
+    public static volatile String commandCompassBarTitle = DEFAULT_COMPASS_BAR_TITLE;
     public static BossBar.Overlay commandCompassBarProgressOverlay = BossBar.Overlay.PROGRESS;
     public static BossBar.Color commandCompassBarProgressColor = BossBar.Color.BLUE;
     public static float commandCompassBarProgressPercent = 1.0F;
@@ -307,7 +308,13 @@ public class PurpurConfig {
         commandTPSBarTextColorLow = getString("settings.command.tpsbar.text-color.low", commandTPSBarTextColorLow);
         commandTPSBarTickInterval = getInt("settings.command.tpsbar.tick-interval", commandTPSBarTickInterval);
 
-        commandCompassBarTitle = getString("settings.command.compass.title", commandCompassBarTitle);
+        // A 50-character window centered between one quarter and three quarters needs at least 100 characters.
+        String compassTitle = getString("settings.command.compass.title", DEFAULT_COMPASS_BAR_TITLE);
+        if (compassTitle == null || compassTitle.length() < 100) {
+            log(Level.WARNING, "settings.command.compass.title needs at least 100 characters. Using the default compass scale.");
+            compassTitle = DEFAULT_COMPASS_BAR_TITLE;
+        }
+        commandCompassBarTitle = compassTitle;
         commandCompassBarProgressOverlay = BossBar.Overlay.valueOf(getString("settings.command.compass.overlay", commandCompassBarProgressOverlay.name()));
         commandCompassBarProgressColor = BossBar.Color.valueOf(getString("settings.command.compass.progress-color", commandCompassBarProgressColor.name()));
         commandCompassBarProgressPercent = (float) getDouble("settings.command.compass.percent", commandCompassBarProgressPercent);
@@ -546,7 +553,7 @@ public class PurpurConfig {
         if (PurpurConfig.version < 50) {
             PurpurConfig.config.set("settings.block-fall-multipliers.minecraft:shelf_mushroom", Map.of("distance", 0.5F));
         }
-        getMap("settings.block-fall-multipliers", Map.ofEntries(
+        Map<String, Object> defaults = Map.ofEntries(
                 Map.entry("minecraft:hay_block", Map.of("damage", 0.2F)),
                 Map.entry("minecraft:white_bed", Map.of("distance", 0.5F)),
                 Map.entry("minecraft:light_gray_bed", Map.of("distance", 0.5F)),
@@ -565,7 +572,20 @@ public class PurpurConfig {
                 Map.entry("minecraft:purple_bed", Map.of("distance", 0.5F)),
                 Map.entry("minecraft:magenta_bed", Map.of("distance", 0.5F)),
                 Map.entry("minecraft:shelf_mushroom", Map.of("distance", 0.5F))
-        )).forEach((blockId, value) -> {
+        );
+        Map<String, Object> effective = new HashMap<>(defaults);
+        getMap("settings.block-fall-multipliers", defaults).forEach((blockId, value) -> {
+            // Keep the vanilla fall rules for unspecified blocks and unspecified fields.
+            if (effective.get(blockId) instanceof Map<?, ?> base && value instanceof Map<?, ?> overrides) {
+                Map<Object, Object> combined = new HashMap<>();
+                combined.putAll(base);
+                combined.putAll(overrides);
+                effective.put(blockId, combined);
+            } else {
+                effective.put(blockId, value);
+            }
+        });
+        effective.forEach((blockId, value) -> {
             Block block = BuiltInRegistries.BLOCK.getValue(Identifier.parse(blockId));
             if (block == Blocks.AIR) {
                 log(Level.SEVERE, "Invalid block for `settings.block-fall-multipliers`: " + blockId);
