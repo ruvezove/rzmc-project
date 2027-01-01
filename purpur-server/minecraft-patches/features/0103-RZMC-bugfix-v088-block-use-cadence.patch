@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 17:46:05 +0500
+Subject: [PATCH] BugFix v0.88: Extend FastUse to block interactions and spawn
+ eggs
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index adaaf58..4ed193b 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -43,6 +43,9 @@ public class ServerPlayerGameMode {
+     protected final ServerPlayer player;
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcInstantUseCadence =
+         new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcOpenBlockCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcBlockInteractionCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcSpawnEggCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private GameType gameModeForPlayer = GameType.DEFAULT_MODE;
+     private @Nullable GameType previousGameModeForPlayer;
+     private boolean isDestroyingBlock;
+@@ -489,15 +492,18 @@ public class ServerPlayerGameMode {
+         final boolean rzmcInstant = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse
+             && !itemStack.has(net.minecraft.core.component.DataComponents.USE_COOLDOWN)
+             && itemStack.getUseDuration(player) <= 0;
+-        final Integer rzmcOverride = rzmcInstant
++        final boolean rzmcEgg = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse
++            && itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem;
++        final Integer rzmcOverride = rzmcInstant && !rzmcEgg
+             ? org.purpurmc.purpur.PurpurConfig.rzmcProjectileCooldownOverrides.get(
+                 net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(itemStack.getItem()).toString())
+             : null;
+-        final int rzmcDelay = rzmcInstant
++        final int rzmcDelay = rzmcEgg ? 4 : rzmcInstant
+             ? (rzmcOverride == null ? org.purpurmc.purpur.PurpurConfig.rzmcInstantUseDelayTicks : rzmcOverride)
+             : 0;
+         final boolean rzmcReserved = rzmcDelay > 0;
+-        if (rzmcReserved && !this.rzmcInstantUseCadence.begin(this.level.getServer().getTickCount(), rzmcDelay)) {
++        final var rzmcItemCadence = rzmcEgg ? this.rzmcSpawnEggCadence : this.rzmcInstantUseCadence;
++        if (rzmcReserved && !rzmcItemCadence.begin(this.level.getServer().getTickCount(), rzmcDelay)) {
+             player.containerMenu.forceHeldSlot(hand);
+             return InteractionResult.FAIL;
+         }
+@@ -511,7 +517,7 @@ public class ServerPlayerGameMode {
+                 player.getCooldowns().addCooldown(stackBeforeUse, rzmcDelay);
+             }
+         } finally {
+-            if (rzmcReserved) this.rzmcInstantUseCadence.complete(rzmcAccepted);
++            if (rzmcReserved) rzmcItemCadence.complete(rzmcAccepted);
+         }
+         ItemStack resultStack;
+         if (result instanceof InteractionResult.Success success) {
+@@ -604,8 +610,18 @@ public class ServerPlayerGameMode {
+             return (event.useItemInHand() != org.bukkit.event.Event.Result.ALLOW) ? InteractionResult.SUCCESS : InteractionResult.PASS;
+         } else if (this.gameModeForPlayer == GameType.SPECTATOR) {
+             MenuProvider menuProvider = state.getMenuProvider(level, pos);
+-            if (menuProvider != null && player.openMenu(menuProvider).isPresent()) { // Paper - Fix InventoryOpenEvent cancellation
+-                return InteractionResult.CONSUME;
++            if (menuProvider != null) {
++                final boolean rzmcReserved = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse;
++                if (rzmcReserved && !this.rzmcBlockInteractionCadence.begin(this.level.getServer().getTickCount(), 4)) {
++                    return this.rzmcRejectBlockUse(player, level, pos, state, hand);
++                }
++                boolean opened = false;
++                try {
++                    opened = player.openMenu(menuProvider).isPresent(); // Paper - Fix InventoryOpenEvent cancellation
++                } finally {
++                    if (rzmcReserved) this.rzmcBlockInteractionCadence.complete(opened);
++                }
++                if (opened) return InteractionResult.CONSUME;
+             }
+ 
+             if (state.getBlock() instanceof Portal portal) {
+@@ -630,36 +646,61 @@ public class ServerPlayerGameMode {
+             boolean suppressUsingBlock = player.isSecondaryUseActive() && haveSomethingInOurHands;
+             ItemStack usedItemStack = itemStack.copy();
+             if (!suppressUsingBlock || (player.level().purpurConfig.composterBulkProcess && state.is(net.minecraft.world.level.block.Blocks.COMPOSTER))) { // Purpur - Sneak to bulk process composter
+-                InteractionResult itemUse = state.useItemOn(player.getItemInHand(hand), level, player, hand, hitResult);
+-                if (itemUse.consumesAction()) {
+-                    CriteriaTriggers.ITEM_USED_ON_BLOCK.trigger(player, pos, usedItemStack);
+-                    return itemUse;
++                final int rzmcBlockDelay = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse
++                    ? org.purpurmc.purpur.network.NativeBlockUsePolicy.delay(state, level, pos, player.getItemInHand(hand), hand) : 0;
++                final var rzmcBlockCadence = rzmcBlockDelay == 8 ? this.rzmcOpenBlockCadence : this.rzmcBlockInteractionCadence;
++                final boolean rzmcBlockReserved = rzmcBlockDelay > 0;
++                if (rzmcBlockReserved && !rzmcBlockCadence.begin(this.level.getServer().getTickCount(), rzmcBlockDelay)) {
++                    return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+                 }
++                boolean rzmcBlockAccepted = false;
++                try {
++                    InteractionResult itemUse = state.useItemOn(player.getItemInHand(hand), level, player, hand, hitResult);
++                    if (itemUse.consumesAction()) {
++                        rzmcBlockAccepted = true;
++                        CriteriaTriggers.ITEM_USED_ON_BLOCK.trigger(player, pos, usedItemStack);
++                        return itemUse;
++                    }
+ 
+-                if (itemUse instanceof InteractionResult.TryEmptyHandInteraction && hand == InteractionHand.MAIN_HAND) {
+-                    InteractionResult use = state.useWithoutItem(level, player, hitResult);
+-                    if (use.consumesAction()) {
+-                        CriteriaTriggers.DEFAULT_BLOCK_USE.trigger(player, pos);
+-                        return use;
++                    if (itemUse instanceof InteractionResult.TryEmptyHandInteraction && hand == InteractionHand.MAIN_HAND) {
++                        InteractionResult use = state.useWithoutItem(level, player, hitResult);
++                        if (use.consumesAction()) {
++                            rzmcBlockAccepted = true;
++                            CriteriaTriggers.DEFAULT_BLOCK_USE.trigger(player, pos);
++                            return use;
++                        }
+                     }
++                } finally {
++                    if (rzmcBlockReserved) rzmcBlockCadence.complete(rzmcBlockAccepted);
+                 }
+             }
+ 
+             if (!itemStack.isEmpty() && !this.interactResult) { // Spigot -  add !this.interactResult SPIGOT-764
+                 UseOnContext context = new UseOnContext(player, hand, hitResult);
++                final boolean rzmcEggReserved = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse
++                    && itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem;
++                if (rzmcEggReserved && !this.rzmcSpawnEggCadence.begin(this.level.getServer().getTickCount(), 4)) {
++                    return this.rzmcRejectBlockUse(player, level, pos, state, hand);
++                }
+                 InteractionResult result;
+-                if (player.hasInfiniteMaterials()) {
+-                    int count = itemStack.getCount();
+-                    result = itemStack.useOn(context);
+-                    itemStack.setCount(count);
+-                } else {
+-                    result = itemStack.useOn(context);
+-                    if (result instanceof InteractionResult.Success success) {
+-                        ItemStack resultItemStack = Objects.requireNonNullElseGet(success.heldItemTransformedTo(), () -> player.getItemInHand(hand));
+-                        if (resultItemStack != itemStack) {
+-                            player.setItemInHand(hand, resultItemStack);
++                boolean rzmcEggAccepted = false;
++                try {
++                    if (player.hasInfiniteMaterials()) {
++                        int count = itemStack.getCount();
++                        result = itemStack.useOn(context);
++                        itemStack.setCount(count);
++                    } else {
++                        result = itemStack.useOn(context);
++                        if (result instanceof InteractionResult.Success success) {
++                            ItemStack resultItemStack = Objects.requireNonNullElseGet(success.heldItemTransformedTo(), () -> player.getItemInHand(hand));
++                            if (resultItemStack != itemStack) {
++                                player.setItemInHand(hand, resultItemStack);
++                            }
+                         }
+                     }
++                    rzmcEggAccepted = result.consumesAction();
++                } finally {
++                    if (rzmcEggReserved) this.rzmcSpawnEggCadence.complete(rzmcEggAccepted);
+                 }
+ 
+                 if (result.consumesAction()) {
+@@ -678,6 +719,17 @@ public class ServerPlayerGameMode {
+         }
+     }
+ 
++    private InteractionResult rzmcRejectBlockUse(ServerPlayer player, Level level, BlockPos pos, BlockState state, InteractionHand hand) {
++        this.interactResult = true;
++        player.containerMenu.forceHeldSlot(hand);
++        if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
++            boolean lower = state.getValue(net.minecraft.world.level.block.DoorBlock.HALF)
++                == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER;
++            player.connection.send(new ClientboundBlockUpdatePacket(level, lower ? pos.above() : pos.below()));
++        }
++        return InteractionResult.FAIL;
++    }
++
+     public void setLevel(final ServerLevel newLevel) {
+         this.level = newLevel;
+     }
+diff --git a/net/minecraft/world/level/block/TrapDoorBlock.java b/net/minecraft/world/level/block/TrapDoorBlock.java
+index 98ecd65..f9f020f 100644
+--- a/net/minecraft/world/level/block/TrapDoorBlock.java
++++ b/net/minecraft/world/level/block/TrapDoorBlock.java
+@@ -203,6 +203,10 @@ public class TrapDoorBlock extends HorizontalDirectionalBlock implements SimpleW
+         return super.updateShape(state, level, ticks, pos, directionToNeighbour, neighbourPos, neighbourState, random);
+     }
+ 
++    public boolean rzmcCanOpenByHand() {
++        return this.type.canOpenByHand();
++    }
++
+     protected BlockSetType getType() {
+         return this.type;
+     }
