@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:21:39 +0500
+Subject: [PATCH] RZMC v0.40: Streamline equipment, attributes and player state
+
+Port from the previous RZMC source tree; original patches: 0030-RZMC-entity.patch, 0266-RZMC-043-original-audit-063.patch
+
+diff --git a/net/minecraft/core/component/PatchedDataComponentMap.java b/net/minecraft/core/component/PatchedDataComponentMap.java
+index 4b77109..c90e86d 100644
+--- a/net/minecraft/core/component/PatchedDataComponentMap.java
++++ b/net/minecraft/core/component/PatchedDataComponentMap.java
+@@ -187,6 +187,9 @@ public final class PatchedDataComponentMap implements DataComponentMap {
+     @Override
+     public int size() {
+         int size = this.prototype.size();
++        if (this.patch.isEmpty()) {
++            return size;
++        }
+ 
+         for (it.unimi.dsi.fastutil.objects.Reference2ObjectMap.Entry<DataComponentType<?>, Object> entry : Reference2ObjectMaps.fastIterable(this.patch)) {
+             boolean inPatch = Removed.isNotRemoved(entry.getValue());
+diff --git a/net/minecraft/server/bossevents/CustomBossEvent.java b/net/minecraft/server/bossevents/CustomBossEvent.java
+index f55f22b..f080d8f 100644
+--- a/net/minecraft/server/bossevents/CustomBossEvent.java
++++ b/net/minecraft/server/bossevents/CustomBossEvent.java
+@@ -182,7 +182,7 @@ public class CustomBossEvent extends ServerBossEvent {
+             this.shouldDarkenScreen(),
+             this.shouldPlayBossMusic(),
+             this.shouldCreateWorldFog(),
+-            Set.copyOf(this.players)
++            this.players.isEmpty() ? Set.of() : Set.copyOf(this.players)
+         );
+     }
+ 
+diff --git a/net/minecraft/server/players/SleepStatus.java b/net/minecraft/server/players/SleepStatus.java
+index 51f6963..0db4440 100644
+--- a/net/minecraft/server/players/SleepStatus.java
++++ b/net/minecraft/server/players/SleepStatus.java
+@@ -14,11 +14,19 @@ public class SleepStatus {
+     }
+ 
+     public boolean areEnoughDeepSleeping(final int sleepPercentageNeeded, final List<ServerPlayer> players) {
+-        // CraftBukkit start
+-        int deepSleepers = (int)players.stream().filter(player -> player.isSleepingLongEnough() || player.fauxSleeping || (player.level().purpurConfig.idleTimeoutCountAsSleeping && player.isAfk())).count(); // Purpur - AFK API
+-        boolean anyDeepSleep = players.stream().anyMatch(Player::isSleepingLongEnough);
+-        return anyDeepSleep && deepSleepers >= this.sleepersNeeded(sleepPercentageNeeded);
+-        // CraftBukkit end
++        int count = 0;
++        for (ServerPlayer player : players) {
++            if (player.isSleepingLongEnough() || player.fauxSleeping
++                || (player.level().purpurConfig.idleTimeoutCountAsSleeping && player.isAfk())) {
++                count++;
++            }
++        }
++        for (ServerPlayer player : players) {
++            if (player.isSleepingLongEnough()) {
++                return count >= this.sleepersNeeded(sleepPercentageNeeded);
++            }
++        }
++        return false;
+     }
+ 
+     public int sleepersNeeded(final int sleepPercentageNeeded) {
+diff --git a/net/minecraft/world/entity/EntityEquipment.java b/net/minecraft/world/entity/EntityEquipment.java
+index 1aa8883..f0249d9 100644
+--- a/net/minecraft/world/entity/EntityEquipment.java
++++ b/net/minecraft/world/entity/EntityEquipment.java
+@@ -4,7 +4,6 @@ import com.mojang.serialization.Codec;
+ import java.util.EnumMap;
+ import java.util.Map;
+ import java.util.Objects;
+-import java.util.Map.Entry;
+ import net.minecraft.world.entity.item.ItemEntity;
+ import net.minecraft.world.item.ItemStack;
+ 
+@@ -47,14 +46,21 @@ public class EntityEquipment {
+     }
+ 
+     public void tick(final Entity owner) {
+-        for (Entry<EquipmentSlot, ItemStack> entry : this.items.entrySet()) {
+-            ItemStack item = entry.getValue();
+-            if (!item.isEmpty()) {
+-                item.inventoryTick(owner.level(), owner, entry.getKey());
++        if (this.items.isEmpty()) {
++            return;
++        }
++        for (EquipmentSlot slot : SlotOrder.SLOTS) {
++            ItemStack item = this.items.get(slot);
++            if (item != null && !item.isEmpty()) {
++                item.inventoryTick(owner.level(), owner, slot);
+             }
+         }
+     }
+ 
++    private static final class SlotOrder {
++        private static final EquipmentSlot[] SLOTS = EquipmentSlot.values();
++    }
++
+     public void setAll(final EntityEquipment equipment) {
+         this.items.clear();
+         this.items.putAll(equipment.items);
+diff --git a/net/minecraft/world/entity/EquipmentSlotGroup.java b/net/minecraft/world/entity/EquipmentSlotGroup.java
+index e9b1290..e546a50 100644
+--- a/net/minecraft/world/entity/EquipmentSlotGroup.java
++++ b/net/minecraft/world/entity/EquipmentSlotGroup.java
+@@ -31,12 +31,20 @@ public enum EquipmentSlotGroup implements StringRepresentable, Iterable<Equipmen
+     private final String key;
+     private final Predicate<EquipmentSlot> predicate;
+     private final List<EquipmentSlot> slots;
++    private final int slotMask;
+ 
+     EquipmentSlotGroup(final int id, final String key, final Predicate<EquipmentSlot> predicate) {
+         this.id = id;
+         this.key = key;
+         this.predicate = predicate;
+         this.slots = EquipmentSlot.VALUES.stream().filter(predicate).toList();
++        int mask = 0;
++        for (EquipmentSlot slot : this.slots) {
++            if (slot.ordinal() < Integer.SIZE) {
++                mask |= 1 << slot.ordinal();
++            }
++        }
++        this.slotMask = mask;
+     }
+ 
+     EquipmentSlotGroup(final int id, final String key, final EquipmentSlot slot) {
+@@ -62,7 +70,10 @@ public enum EquipmentSlotGroup implements StringRepresentable, Iterable<Equipmen
+     }
+ 
+     public boolean test(final EquipmentSlot slot) {
+-        return this.predicate.test(slot);
++        if (slot == null || slot.ordinal() >= Integer.SIZE) {
++            return this.predicate.test(slot);
++        }
++        return (this.slotMask & (1 << slot.ordinal())) != 0;
+     }
+ 
+     public List<EquipmentSlot> slots() {
+diff --git a/net/minecraft/world/entity/ai/attributes/AttributeMap.java b/net/minecraft/world/entity/ai/attributes/AttributeMap.java
+index fe5f4f7..0720291 100644
+--- a/net/minecraft/world/entity/ai/attributes/AttributeMap.java
++++ b/net/minecraft/world/entity/ai/attributes/AttributeMap.java
+@@ -46,7 +46,14 @@ public class AttributeMap {
+     }
+ 
+     public Collection<AttributeInstance> getSyncableAttributes() {
+-        return this.attributes.values().stream().filter(instance -> instance.getAttribute().value().isClientSyncable() && (entity == null || entity.shouldSendAttribute(instance.getAttribute().value()))).collect(Collectors.toList()); // Purpur - Ridables
++        final java.util.ArrayList<AttributeInstance> result = new java.util.ArrayList<>();
++        this.attributes.values().spliterator().forEachRemaining(instance -> {
++            if (instance.getAttribute().value().isClientSyncable()
++                && (this.entity == null || this.entity.shouldSendAttribute(instance.getAttribute().value()))) {
++                result.add(instance);
++            }
++        });
++        return result;
+     }
+ 
+     public @Nullable AttributeInstance getInstance(final Holder<Attribute> attribute) {
