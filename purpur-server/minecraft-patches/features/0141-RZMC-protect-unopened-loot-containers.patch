@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 21:30:44 +0500
+Subject: [PATCH] RZMC v1.03: Protect unopened loot containers
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index eee91a0..401564e 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -465,6 +465,7 @@ public class ServerPlayerGameMode {
+ 
+     public boolean destroyBlock(final BlockPos pos) {
+         BlockState state = this.level.getBlockState(pos);
++        if (org.purpurmc.purpur.RzmcLootProtection.protects(this.level, pos, state)) return false;
+         // CraftBukkit start - fire BlockBreakEvent
+         org.bukkit.block.Block bblock = org.bukkit.craftbukkit.block.CraftBlock.at(this.level, pos);
+         org.bukkit.event.block.BlockBreakEvent event = null;
+@@ -514,6 +515,7 @@ public class ServerPlayerGameMode {
+             return false;
+         }
+         state = this.level.getBlockState(pos); // CraftBukkit - update state from plugins
++        if (org.purpurmc.purpur.RzmcLootProtection.protects(this.level, pos, state)) return false;
+         if (state.isAir()) return false; // CraftBukkit - A plugin set block to air without cancelling
+         BlockEntity blockEntity = this.level.getBlockEntity(pos);
+         Block block = state.getBlock();
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 0306399..65bb158 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -1244,7 +1244,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     @Override
+     public boolean destroyBlock(final BlockPos pos, boolean dropResources, final @Nullable Entity breaker, final int updateLimit) { // Paper - make dropResources non-final
+         BlockState blockState = this.getBlockState(pos);
+-        if (blockState.isAir()) {
++        if (blockState.isAir() || org.purpurmc.purpur.RzmcLootProtection.protects(this, pos, blockState)) {
+             return false;
+         }
+ 
+diff --git a/net/minecraft/world/level/ServerExplosion.java b/net/minecraft/world/level/ServerExplosion.java
+index aa00003..f85d8a4 100644
+--- a/net/minecraft/world/level/ServerExplosion.java
++++ b/net/minecraft/world/level/ServerExplosion.java
+@@ -551,6 +551,9 @@ public class ServerExplosion implements Explosion {
+     private void interactWithBlocks(final List<BlockPos> targetBlocks) {
+         List<ServerExplosion.StackCollector> stacks = new ArrayList<>();
+         Util.shuffle(targetBlocks, this.level.random);
++        if (org.purpurmc.purpur.RzmcConfig.rzmcProtectUnopenedLoot) {
++            targetBlocks.removeIf(pos -> org.purpurmc.purpur.RzmcLootProtection.protects(this.level, pos, this.level.getBlockState(pos)));
++        }
+ 
+         // CraftBukkit start
+         org.bukkit.Location location = org.bukkit.craftbukkit.util.CraftLocation.toBukkit(this.center, this.level);
+@@ -588,6 +591,9 @@ public class ServerExplosion implements Explosion {
+         }
+         // CraftBukkit end
+ 
++        if (org.purpurmc.purpur.RzmcConfig.rzmcProtectUnopenedLoot) {
++            targetBlocks.removeIf(pos -> org.purpurmc.purpur.RzmcLootProtection.protects(this.level, pos, this.level.getBlockState(pos)));
++        }
+         for (BlockPos pos : targetBlocks) {
+             // CraftBukkit start - TNTPrimeEvent
+             BlockState state = this.level.getBlockState(pos);

@@ -31,6 +31,7 @@ public final class RzmcConfig {
     public static boolean rzmcWorldGenEnabled = true;
     public static boolean rzmcChunkLoadingEnabled = true;
     public static boolean rzmcProtectDimensionHeight = false;
+    public static boolean rzmcProtectUnopenedLoot = false;
     public static int rzmcWorldGenMaxChunks = 16384;
 
     private RzmcConfig() {}
@@ -48,6 +49,7 @@ public final class RzmcConfig {
                 }
             }
             next.options().header("RZMC configuration").copyDefaults(true);
+            next.addDefault("settings.gameplay.protect-unopened-loot-containers", false);
             next.addDefault("settings.worldgen.enabled", true);
             next.addDefault("settings.worldgen.loading-enabled", true);
             // Startup-only profile. Main reads the immutable claim before world registry loading.
@@ -103,6 +105,7 @@ public final class RzmcConfig {
             rzmcWorldGenEnabled = next.getBoolean("settings.worldgen.enabled", true);
             rzmcChunkLoadingEnabled = next.getBoolean("settings.worldgen.loading-enabled", true);
             rzmcProtectDimensionHeight = next.getBoolean("settings.world-height.protect-existing-profiles", false);
+            rzmcProtectUnopenedLoot = next.getBoolean("settings.gameplay.protect-unopened-loot-containers", false);
             rzmcWorldGenMaxChunks = Math.clamp(next.getInt("settings.worldgen.max-candidate-chunks", 16384), 1, 65536);
         } catch (IOException | InvalidConfigurationException ex) {
             throw new IllegalStateException("Could not load or save RZMC configuration: " + file, ex);
