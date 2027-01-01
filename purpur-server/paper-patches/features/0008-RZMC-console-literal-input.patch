@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:56:03 +0500
+Subject: [PATCH] RZMC v0.20: Preserve literal console command input
+
+Backport reference: https://github.com/PaperMC/Paper/pull/14639
+
+diff --git a/src/main/java/com/destroystokyo/paper/console/PaperConsole.java b/src/main/java/com/destroystokyo/paper/console/PaperConsole.java
+index 7a389c2ab..6d1755ab8 100644
+--- a/src/main/java/com/destroystokyo/paper/console/PaperConsole.java
++++ b/src/main/java/com/destroystokyo/paper/console/PaperConsole.java
+@@ -30,7 +30,8 @@ public final class PaperConsole extends SimpleTerminalConsole {
+                 .appName("Purpur") // Purpur - Rebrand
+                 .variable(LineReader.HISTORY_FILE, PaperCacheDir.moveFromServerRootAndGet(".console_history", "console_history"))
+                 .completer(new ConsoleCommandCompleter(this.server))
+-                .option(LineReader.Option.COMPLETE_IN_WORD, true);
++                .option(LineReader.Option.COMPLETE_IN_WORD, true)
++                .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true); // Pass console commands exactly as typed.
+         if (io.papermc.paper.configuration.GlobalConfiguration.get().console.enableBrigadierHighlighting) {
+             builder.highlighter(new io.papermc.paper.console.BrigadierCommandHighlighter(this.server));
+         }
