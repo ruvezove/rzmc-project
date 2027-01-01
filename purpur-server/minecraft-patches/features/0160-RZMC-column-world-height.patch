@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 03:47:55 +0500
+Subject: [PATCH] RZMC v1.21: Respect world height during column generation
+
+
+diff --git a/net/minecraft/world/level/levelgen/feature/BlockColumnFeature.java b/net/minecraft/world/level/levelgen/feature/BlockColumnFeature.java
+index 25d7317..a95fe6a 100644
+--- a/net/minecraft/world/level/levelgen/feature/BlockColumnFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/BlockColumnFeature.java
+@@ -60,10 +60,18 @@ public record BlockColumnFeature(List<BlockColumnFeature.Layer> layers, Directio
+             return false;
+         }
+ 
++        if (level.isOutsideBuildHeight(origin)) {
++            return false;
++        }
++
+         BlockPos.MutableBlockPos placePos = origin.mutable();
+         BlockPos.MutableBlockPos nextPos = placePos.mutable().move(this.direction);
+ 
+         for (int y = 0; y < totalHeight; y++) {
++            if (level.isOutsideBuildHeight(nextPos)) {
++                truncate(layerHeights, totalHeight, y + 1, this.prioritizeTip);
++                break;
++            }
+             if (!this.allowedPlacement.test(level, nextPos)) {
+                 truncate(layerHeights, totalHeight, y, this.prioritizeTip);
+                 break;
