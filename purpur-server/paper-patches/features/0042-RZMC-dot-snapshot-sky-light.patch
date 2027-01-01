@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:36:23 +0500
+Subject: [PATCH] RZMC v1.26: Preserve snapshot skylight values
+
+---
+ .../org/bukkit/craftbukkit/CraftChunk.java    | 46 ++++++++++++++++++-
+ 1 file changed, 45 insertions(+), 1 deletion(-)
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftChunk.java b/src/main/java/org/bukkit/craftbukkit/CraftChunk.java
+index a44358f88..ca3788870 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftChunk.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftChunk.java
+@@ -1,5 +1,7 @@
+ package org.bukkit.craftbukkit;
+ 
++import ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk;
++import ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface;
+ import com.google.common.base.Preconditions;
+ import com.google.common.base.Predicates;
+ import com.mojang.serialization.Codec;
+@@ -296,7 +298,7 @@ public class CraftChunk implements Chunk {
+                 LevelLightEngine lightEngine = this.level.getLightEngine();
+                 DataLayer skyLightArray = lightEngine.getLayerListener(LightLayer.SKY).getDataLayerData(SectionPos.of(this.x, chunk.getSectionYFromSectionIndex(i), this.z)); // SPIGOT-7498: Convert section index
+                 if (skyLightArray == null) {
+-                    sectionSkyLights[i] = this.level.dimensionType().hasSkyLight() ? CraftChunk.FULL_LIGHT : CraftChunk.EMPTY_LIGHT;
++                    sectionSkyLights[i] = this.copyMissingSkyLight(chunk, lightEngine, chunk.getSectionYFromSectionIndex(i));
+                 } else {
+                     sectionSkyLights[i] = new byte[2048];
+                     System.arraycopy(skyLightArray.getData(), 0, sectionSkyLights[i], 0, 2048);
+@@ -327,6 +329,48 @@ public class CraftChunk implements Chunk {
+         return new CraftChunkSnapshot(this.getX(), this.getZ(), chunk.getMinY(), chunk.getMaxY(), world.getSeaLevel(), world.getName(), world.getKey(), world.getFullTime(), sectionBlockIDs, sectionSkyLights, sectionEmitLights, sectionEmpty, heightmap, biome);
+     }
+ 
++    // RZMC - a missing storage layer need not mean full sky light in every column.
++    private byte[] copyMissingSkyLight(ChunkAccess chunk, LevelLightEngine lightEngine, int sectionY) {
++        StarLightInterface sky = lightEngine.starlight$getLightEngine();
++        if (!sky.hasSkyLight()) {
++            return CraftChunk.EMPTY_LIGHT;
++        }
++        // The native reader reports full light while a chunk has no ready light data.
++        if (!chunk.isLightCorrect() || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
++            return CraftChunk.FULL_LIGHT;
++        }
++
++        // Native skylight is vertically uniform in a null nibble (it inherits
++        // the bottom of a section above). Other absent-layer states need every Y.
++        boolean uniformY = ((StarlightChunk) chunk).starlight$getSkyNibbles()[sectionY - sky.minLightSection].isNullNibbleVisible();
++        byte[] result = new byte[DataLayer.SIZE];
++        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
++        int baseX = chunk.getPos().getMinBlockX();
++        int baseY = SectionPos.sectionToBlockCoord(sectionY);
++        int baseZ = chunk.getPos().getMinBlockZ();
++        boolean full = true;
++        for (int y = 0; y < (uniformY ? 1 : DataLayer.LAYER_COUNT); ++y) {
++            for (int z = 0; z < 16; ++z) {
++                for (int x = 0; x < 16; x += 2) {
++                    int low = sky.getSkyLightValue(pos.set(baseX + x, baseY + y, baseZ + z), chunk);
++                    int high = sky.getSkyLightValue(pos.set(baseX + x + 1, baseY + y, baseZ + z), chunk);
++                    int packed = low | (high << 4);
++                    result[(y << 7) | (z << 3) | (x >> 1)] = (byte) packed;
++                    full &= packed == 0xFF;
++                }
++            }
++        }
++        if (full) {
++            return CraftChunk.FULL_LIGHT;
++        }
++        if (uniformY) {
++            for (int y = 1; y < DataLayer.LAYER_COUNT; ++y) {
++                System.arraycopy(result, 0, result, y * DataLayer.LAYER_SIZE, DataLayer.LAYER_SIZE);
++            }
++        }
++        return result;
++    }
++
+     @Override
+     public PersistentDataContainer getPersistentDataContainer() {
+         return this.getHandle(ChunkStatus.STRUCTURE_STARTS).persistentDataContainer;
