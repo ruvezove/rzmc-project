@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 03:57:54 +0500
+Subject: [PATCH] RZMC v1.23: Validate geode crystal support before placement
+
+
+diff --git a/net/minecraft/world/level/levelgen/feature/GeodeFeature.java b/net/minecraft/world/level/levelgen/feature/GeodeFeature.java
+index fa0cf81..943f5fc 100644
+--- a/net/minecraft/world/level/levelgen/feature/GeodeFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/GeodeFeature.java
+@@ -200,7 +200,7 @@ public record GeodeFeature(
+                     blockState = blockState.setValue(BlockStateProperties.WATERLOGGED, placeState.getFluidState().isSource());
+                 }
+ 
+-                if (BuddingAmethystBlock.canClusterGrowAtState(placeState)) {
++                if (BuddingAmethystBlock.canClusterGrowAtState(placeState) && blockState.canSurvive(level, placePos)) {
+                     this.safeSetBlock(level, placePos, blockState, canReplace);
+                     break;
+                 }
