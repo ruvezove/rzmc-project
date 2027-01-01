@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:26:42 +0500
+Subject: [PATCH] RZMC v0.61: Optimize heightmaps loot positions and voxel rows
+
+Port from the previous RZMC source tree; original patches: 0251-RZMC-043-original-audit-011c.patch, 0255-RZMC-043-original-audit-049.patch, 0257-RZMC-043-original-audit-280.patch
+
+diff --git a/net/minecraft/world/level/levelgen/Heightmap.java b/net/minecraft/world/level/levelgen/Heightmap.java
+index 22990ff..67e6d11 100644
+--- a/net/minecraft/world/level/levelgen/Heightmap.java
++++ b/net/minecraft/world/level/levelgen/Heightmap.java
+@@ -50,6 +50,14 @@ public class Heightmap {
+     }
+ 
+     public static void primeHeightmaps(final ChunkAccess chunk, final Set<Heightmap.Types> types) {
++        if (types instanceof java.util.EnumSet<?> && types.size() == 1) {
++            primeSingleHeightmap(chunk, chunk.getOrCreateHeightmapUnprimed(types.iterator().next()));
++            return;
++        }
++        primeHeightmapsGeneric(chunk, types);
++    }
++
++    private static void primeHeightmapsGeneric(final ChunkAccess chunk, final Set<Heightmap.Types> types) {
+         if (!types.isEmpty()) {
+             int size = types.size();
+             List<Heightmap> allHeightmaps = new ObjectArrayList<>(size);
+@@ -58,29 +66,33 @@ public class Heightmap {
+                 allHeightmaps.add(chunk.getOrCreateHeightmapUnprimed(type));
+             }
+ 
+-            List<Heightmap> remainingHeightmaps = new ObjectArrayList<>(size);
++            Heightmap[] remainingHeightmaps = new Heightmap[allHeightmaps.size()];
+             int highestSectionPosition = chunk.getHighestSectionPosition() + 16;
+             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+ 
+             for (int x = 0; x < 16; x++) {
+                 for (int z = 0; z < 16; z++) {
+-                    remainingHeightmaps.clear();
+-                    remainingHeightmaps.addAll(allHeightmaps);
++                    allHeightmaps.toArray(remainingHeightmaps);
++                    int remaining = remainingHeightmaps.length;
+ 
+                     for (int y = highestSectionPosition - 1; y >= chunk.getMinY(); y--) {
+                         pos.set(x, y, z);
+                         BlockState state = chunk.getBlockState(pos);
+                         if (!state.is(Blocks.AIR)) {
+-                            for (int i = 0; i < remainingHeightmaps.size(); i++) {
+-                                Heightmap heightmap = remainingHeightmaps.get(i);
++                            for (int i = 0; i < remaining; i++) {
++                                Heightmap heightmap = remainingHeightmaps[i];
+                                 if (heightmap.isOpaque.test(state)) {
+                                     heightmap.setHeight(x, z, y + 1);
+-                                    remainingHeightmaps.remove(i);
++                                    // Keep the original predicate order when several maps share a column.
++                                    --remaining;
++                                    if (i < remaining) {
++                                        System.arraycopy(remainingHeightmaps, i + 1, remainingHeightmaps, i, remaining - i);
++                                    }
+                                     i--;
+                                 }
+                             }
+ 
+-                            if (remainingHeightmaps.isEmpty()) {
++                            if (remaining == 0) {
+                                 break;
+                             }
+                         }
+@@ -90,6 +102,22 @@ public class Heightmap {
+         }
+     }
+ 
++    private static void primeSingleHeightmap(final ChunkAccess chunk, final Heightmap heightmap) {
++        int top = chunk.getHighestSectionPosition() + 16;
++        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
++        for (int x = 0; x < 16; x++) {
++            for (int z = 0; z < 16; z++) {
++                for (int y = top - 1; y >= chunk.getMinY(); y--) {
++                    BlockState state = chunk.getBlockState(pos.set(x, y, z));
++                    if (!state.is(Blocks.AIR) && heightmap.isOpaque.test(state)) {
++                        heightmap.setHeight(x, z, y + 1);
++                        break;
++                    }
++                }
++            }
++        }
++    }
++
+     public boolean update(final int localX, final int localY, final int localZ, final BlockState state) {
+         int firstAvailable = this.getFirstAvailable(localX, localZ);
+         if (localY <= firstAvailable - 2) {
+diff --git a/net/minecraft/world/level/storage/loot/LootTable.java b/net/minecraft/world/level/storage/loot/LootTable.java
+index 10c384c..d02699b 100644
+--- a/net/minecraft/world/level/storage/loot/LootTable.java
++++ b/net/minecraft/world/level/storage/loot/LootTable.java
+@@ -5,6 +5,7 @@ import com.google.common.collect.Lists;
+ import com.mojang.logging.LogUtils;
+ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
++import it.unimi.dsi.fastutil.ints.IntArrayList;
+ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+ import java.util.Iterator;
+ import java.util.List;
+@@ -161,7 +162,7 @@ public class LootTable implements Validatable {
+         }
+         itemStacks = event.getLoot().stream().map(org.bukkit.craftbukkit.inventory.CraftItemStack::asNMSCopy).collect(ObjectArrayList.toList());
+         // CraftBukkit end
+-        List<Integer> availableSlots = this.getAvailableSlots(container, random);
++        IntArrayList availableSlots = this.getAvailableSlots(container, random);
+         this.shuffleAndSplitItems(itemStacks, availableSlots.size(), random);
+ 
+         for (ItemStack itemStack : itemStacks) {
+@@ -171,9 +172,9 @@ public class LootTable implements Validatable {
+             }
+ 
+             if (itemStack.isEmpty()) {
+-                container.setItem(availableSlots.remove(availableSlots.size() - 1), ItemStack.EMPTY);
++                container.setItem(availableSlots.removeInt(availableSlots.size() - 1), ItemStack.EMPTY);
+             } else {
+-                container.setItem(availableSlots.remove(availableSlots.size() - 1), itemStack);
++                container.setItem(availableSlots.removeInt(availableSlots.size() - 1), itemStack);
+             }
+         }
+     }
+@@ -213,8 +214,8 @@ public class LootTable implements Validatable {
+         Util.shuffle(result, random);
+     }
+ 
+-    private List<Integer> getAvailableSlots(final Container container, final RandomSource random) {
+-        ObjectArrayList<Integer> slots = new ObjectArrayList<>();
++    private IntArrayList getAvailableSlots(final Container container, final RandomSource random) {
++        IntArrayList slots = new IntArrayList();
+ 
+         for (int i = 0; i < container.getContainerSize(); i++) {
+             if (container.getItem(i).isEmpty()) {
+@@ -222,7 +223,11 @@ public class LootTable implements Validatable {
+             }
+         }
+ 
+-        Util.shuffle(slots, random);
++        // Same Fisher-Yates draws and order as Util.shuffle, without boxing slot indices.
++        for (int i = slots.size(); i > 1; i--) {
++            int swapTo = random.nextInt(i);
++            slots.set(i - 1, slots.set(swapTo, slots.getInt(i - 1)));
++        }
+         return slots;
+     }
+ 
+diff --git a/net/minecraft/world/phys/shapes/BitSetDiscreteVoxelShape.java b/net/minecraft/world/phys/shapes/BitSetDiscreteVoxelShape.java
+index b23a4a2..1b4d015 100644
+--- a/net/minecraft/world/phys/shapes/BitSetDiscreteVoxelShape.java
++++ b/net/minecraft/world/phys/shapes/BitSetDiscreteVoxelShape.java
+@@ -33,8 +33,17 @@ public final class BitSetDiscreteVoxelShape extends DiscreteVoxelShape {
+ 
+         for (int x = xMin; x < xMax; x++) {
+             for (int y = yMin; y < yMax; y++) {
+-                for (int z = zMin; z < zMax; z++) {
+-                    shape.fillUpdateBounds(x, y, z, false);
++                if (zMin < zMax) {
++                    int start = shape.getIndex(x, y, zMin);
++                    int end = shape.getIndex(x, y, zMax);
++                    if (start >= 0 && end > start) {
++                        shape.storage.set(start, end);
++                    } else {
++                        // Keep the original exception for an invalid or overflowing range.
++                        for (int z = zMin; z < zMax; z++) {
++                            shape.fillUpdateBounds(x, y, z, false);
++                        }
++                    }
+                 }
+             }
+         }
