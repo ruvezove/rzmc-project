@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 18:58:20 +0500
+Subject: [PATCH] BugFix v0.91: Reconcile inventory after unsuccessful block
+ interactions
+
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 69edcef..84d10fc 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -386,6 +386,13 @@ public class ServerGamePacketListenerImpl
+         this.rzmcMenuResync.request(menu);
+     }
+ 
++    private void rzmcQueueHandResync() {
++        if (org.purpurmc.purpur.RzmcConfig.rzmcNativeGhostItem) {
++            this.rzmcQueueMenuResync(this.player.containerMenu);
++            this.rzmcGhostHands = true;
++        }
++    }
++
+     public void rzmcMenuSnapshotSent(net.minecraft.world.inventory.AbstractContainerMenu menu) {
+         if (this.rzmcMenuResync != null) this.rzmcMenuResync.snapshotSent(menu, this.player.containerMenu);
+         if (menu == this.player.containerMenu && menu == this.player.inventoryMenu) this.rzmcGhostHands = false;
+@@ -2121,10 +2128,7 @@ public class ServerGamePacketListenerImpl
+                         PlayerSwapHandItemsEvent swapItemsEvent = new PlayerSwapHandItemsEvent(this.getCraftPlayer(), mainHand.clone(), offHand.clone());
+                         this.cserver.getPluginManager().callEvent(swapItemsEvent);
+                         if (swapItemsEvent.isCancelled()) {
+-                            if (org.purpurmc.purpur.RzmcConfig.rzmcNativeGhostItem) {
+-                                this.rzmcQueueMenuResync(this.player.containerMenu);
+-                                this.rzmcGhostHands = true;
+-                            }
++                            this.rzmcQueueHandResync();
+                             return;
+                         }
+                         if (swapItemsEvent.getOffHandItem().equals(offHand)) {
+@@ -2282,6 +2286,7 @@ public class ServerGamePacketListenerImpl
+                     double limit = 1.0000001;
+                     if (Math.abs(distance.x()) < 1.0000001 && Math.abs(distance.y()) < 1.0000001 && Math.abs(distance.z()) < 1.0000001) {
+                         Direction direction = blockHit.getDirection();
++                        boolean actionConsumed = false;
+                         this.player.resetLastActionTime();
+                         int maxY = level.getMaxY();
+                         int minY = level.getMinY();
+@@ -2299,7 +2304,8 @@ public class ServerGamePacketListenerImpl
+                                 // Paper end - Allow using signs inside spawn protection
+                                 this.player.stopUsingItem(); // CraftBukkit - SPIGOT-4706
+                                 InteractionResult interactionResult = this.player.gameMode.useItemOn(this.player, level, itemStack, hand, blockHit);
+-                                if (interactionResult.consumesAction()) {
++                                actionConsumed = interactionResult.consumesAction();
++                                if (actionConsumed) {
+                                     CriteriaTriggers.ANY_BLOCK_USE.trigger(this.player, blockHit.getBlockPos(), itemStack);
+                                 }
+ 
+@@ -2339,6 +2345,7 @@ public class ServerGamePacketListenerImpl
+                             this.rzmcSendLoadedBlockCorrection(level, pos);
+                             this.rzmcSendLoadedBlockCorrection(level, pos.relative(direction));
+                         }
++                        if (!actionConsumed) this.rzmcQueueHandResync();
+                         if (io.papermc.paper.configuration.GlobalConfiguration.get().unsupportedSettings.updateEquipmentOnPlayerActions) this.player.detectEquipmentUpdates(); // Paper - Force update attributes.
+                         // Paper - Remove unused warning
+                     }
