@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:02:21 +0500
+Subject: [PATCH] RZMC v0.27: Backport oversized item presentation fallback
+
+Backport reference: https://github.com/PaperMC/Paper/commit/a5ca7b82
+
+diff --git a/net/minecraft/network/protocol/game/ClientboundContainerSetSlotPacket.java b/net/minecraft/network/protocol/game/ClientboundContainerSetSlotPacket.java
+index 1879ed6..349667d 100644
+--- a/net/minecraft/network/protocol/game/ClientboundContainerSetSlotPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundContainerSetSlotPacket.java
+@@ -36,6 +36,18 @@ public class ClientboundContainerSetSlotPacket implements Packet<ClientGamePacke
+         ItemStack.OPTIONAL_STREAM_CODEC.encode(output, this.itemStack);
+     }
+ 
++    // Paper start - Handle large packets disconnecting client
++    @Override
++    public boolean hasLargePacketFallback() {
++        return true;
++    }
++
++    @Override
++    public boolean packetTooLarge(final net.minecraft.network.Connection manager) {
++        return io.papermc.paper.util.sanitizer.OversizedItemComponentSanitizer.resendWithoutContents(manager, this.itemStack, item -> new ClientboundContainerSetSlotPacket(this.containerId, this.stateId, this.slot, item));
++    }
++    // Paper end - Handle large packets disconnecting client
++
+     @Override
+     public PacketType<ClientboundContainerSetSlotPacket> type() {
+         return GamePacketTypes.CLIENTBOUND_CONTAINER_SET_SLOT;
+diff --git a/net/minecraft/network/protocol/game/ClientboundSetCursorItemPacket.java b/net/minecraft/network/protocol/game/ClientboundSetCursorItemPacket.java
+index eee8b65..3b5447a 100644
+--- a/net/minecraft/network/protocol/game/ClientboundSetCursorItemPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundSetCursorItemPacket.java
+@@ -11,6 +11,18 @@ public record ClientboundSetCursorItemPacket(ItemStack contents) implements Pack
+         ItemStack.OPTIONAL_STREAM_CODEC, ClientboundSetCursorItemPacket::contents, ClientboundSetCursorItemPacket::new
+     );
+ 
++    // Paper start - Handle large packets disconnecting client
++    @Override
++    public boolean hasLargePacketFallback() {
++        return true;
++    }
++
++    @Override
++    public boolean packetTooLarge(final net.minecraft.network.Connection manager) {
++        return io.papermc.paper.util.sanitizer.OversizedItemComponentSanitizer.resendWithoutContents(manager, this.contents, ClientboundSetCursorItemPacket::new);
++    }
++    // Paper end - Handle large packets disconnecting client
++
+     @Override
+     public PacketType<ClientboundSetCursorItemPacket> type() {
+         return GamePacketTypes.CLIENTBOUND_SET_CURSOR_ITEM;
+diff --git a/net/minecraft/network/protocol/game/ClientboundSetPlayerInventoryPacket.java b/net/minecraft/network/protocol/game/ClientboundSetPlayerInventoryPacket.java
+index 9af3df3..960bf26 100644
+--- a/net/minecraft/network/protocol/game/ClientboundSetPlayerInventoryPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundSetPlayerInventoryPacket.java
+@@ -16,6 +16,18 @@ public record ClientboundSetPlayerInventoryPacket(int slot, ItemStack contents)
+         ClientboundSetPlayerInventoryPacket::new
+     );
+ 
++    // Paper start - Handle large packets disconnecting client
++    @Override
++    public boolean hasLargePacketFallback() {
++        return true;
++    }
++
++    @Override
++    public boolean packetTooLarge(final net.minecraft.network.Connection manager) {
++        return io.papermc.paper.util.sanitizer.OversizedItemComponentSanitizer.resendWithoutContents(manager, this.contents, item -> new ClientboundSetPlayerInventoryPacket(this.slot, item));
++    }
++    // Paper end - Handle large packets disconnecting client
++
+     @Override
+     public PacketType<ClientboundSetPlayerInventoryPacket> type() {
+         return GamePacketTypes.CLIENTBOUND_SET_PLAYER_INVENTORY;
