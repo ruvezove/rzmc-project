@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 03:57:53 +0500
+Subject: [PATCH] RZMC v1.22: Preserve spike tips at world height boundaries
+
+
+diff --git a/net/minecraft/world/level/levelgen/feature/SpeleothemUtils.java b/net/minecraft/world/level/levelgen/feature/SpeleothemUtils.java
+index 7a69e62..08cb57a 100644
+--- a/net/minecraft/world/level/levelgen/feature/SpeleothemUtils.java
++++ b/net/minecraft/world/level/levelgen/feature/SpeleothemUtils.java
+@@ -93,9 +93,14 @@ public class SpeleothemUtils {
+         final Block pointedBlock,
+         final HolderSet<Block> replaceableBlocks
+     ) {
++        if (height <= 0 || level.isOutsideBuildHeight(startPos)) {
++            return;
++        }
++        int available = tipDirection == Direction.UP ? level.getMaxY() - startPos.getY() + 1 : startPos.getY() - level.getMinY() + 1;
++        int boundedHeight = Math.min(height, available);
+         if (isBase(level.getBlockState(startPos.relative(tipDirection.getOpposite())), baseBlock, replaceableBlocks)) {
+             BlockPos.MutableBlockPos pos = startPos.mutable();
+-            buildBaseToTipColumn(tipDirection, height, mergedTip, state -> {
++            buildBaseToTipColumn(tipDirection, boundedHeight, mergedTip && boundedHeight == height, state -> {
+                 if (state.is(pointedBlock)) {
+                     state = state.setValue(PointedDripstoneBlock.WATERLOGGED, level.isWaterAt(pos));
+                 }
