@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:50:52 +0500
+Subject: [PATCH] RZMC v1.11: Crop growth and vegetation scans
+
+
+diff --git a/net/minecraft/world/level/block/ChangeOverTimeBlock.java b/net/minecraft/world/level/block/ChangeOverTimeBlock.java
+index a123321..56775de 100644
+--- a/net/minecraft/world/level/block/ChangeOverTimeBlock.java
++++ b/net/minecraft/world/level/block/ChangeOverTimeBlock.java
+@@ -36,8 +36,8 @@ public interface ChangeOverTimeBlock<T extends Enum<T>> {
+         boolean aborted = level.findBlocksInManhattan(pos, 4)
+             .filterPos(blockPos -> !blockPos.equals(pos))
+             .filterState(this::isSameAgeingType)
+-            .forEachUntil((blockPos, var5x) -> {
+-                if (level.getBlockState(blockPos).getBlock() instanceof ChangeOverTimeBlock<?> neighborBlock) {
++            .forEachUntil((blockPos, neighborState) -> {
++                if (neighborState.getBlock() instanceof ChangeOverTimeBlock<?> neighborBlock) {
+                     int foundAge = neighborBlock.getAge().ordinal();
+                     if (foundAge < ownAge) {
+                         return Continuation.ABORT;
+diff --git a/net/minecraft/world/level/block/CropBlock.java b/net/minecraft/world/level/block/CropBlock.java
+index 01b431d..3e6419e 100644
+--- a/net/minecraft/world/level/block/CropBlock.java
++++ b/net/minecraft/world/level/block/CropBlock.java
+@@ -109,12 +109,15 @@ public class CropBlock extends VegetationBlock implements BonemealableBlock {
+ 
+     protected static float getGrowthSpeed(final Block type, final BlockGetter level, final BlockPos pos) {
+         float speed = 1.0F;
+-        BlockPos below = pos.below();
++        int x = pos.getX();
++        int y = pos.getY() - 1;
++        int z = pos.getZ();
++        BlockPos.MutableBlockPos soil = new BlockPos.MutableBlockPos();
+ 
+         for (int xx = -1; xx <= 1; xx++) {
+             for (int zz = -1; zz <= 1; zz++) {
+                 float blockSpeed = 0.0F;
+-                BlockState blockState = level.getBlockState(below.offset(xx, 0, zz));
++                BlockState blockState = level.getBlockState(soil.set(x + xx, y, z + zz));
+                 if (blockState.is(BlockTags.GROWS_CROPS)) {
+                     blockSpeed = 1.0F;
+                     if (blockState.getValueOrElse(FarmlandBlock.MOISTURE, 0) > 0) {
+diff --git a/net/minecraft/world/level/block/grower/TreeGrower.java b/net/minecraft/world/level/block/grower/TreeGrower.java
+index c6ebd03..ee02541 100644
+--- a/net/minecraft/world/level/block/grower/TreeGrower.java
++++ b/net/minecraft/world/level/block/grower/TreeGrower.java
+@@ -133,7 +133,7 @@ public final class TreeGrower {
+             }
+         }
+ 
+-        ResourceKey<Feature> featureKey = this.getConfiguredFeature(random, this.hasFlowers(level, pos));
++        ResourceKey<Feature> featureKey = this.getConfiguredFeature(random, !this.flowerTrees.isEmpty() && this.hasFlowers(level, pos));
+         if (featureKey == null) {
+             return false;
+         }
+@@ -211,7 +211,7 @@ public final class TreeGrower {
+     }
+ 
+     public boolean canGrow(final ServerLevel level, final BlockPos pos, final BlockState state) {
+-        ResourceKey<Feature> featureKey = this.getConfiguredFeature(level.getRandom(), this.hasFlowers(level, pos));
++        ResourceKey<Feature> featureKey = this.getConfiguredFeature(level.getRandom(), !this.flowerTrees.isEmpty() && this.hasFlowers(level, pos));
+         ResourceKey<Feature> megaFeatureKey = this.getConfiguredMegaFeature(level.getRandom());
+         return featureKey != null || megaFeatureKey == null || findTwoByTwoSaplingPos(level, state, pos).isPresent();
+     }
+diff --git a/net/minecraft/world/level/levelgen/feature/HugeFungusFeature.java b/net/minecraft/world/level/levelgen/feature/HugeFungusFeature.java
+index fc97144..584b525 100644
+--- a/net/minecraft/world/level/levelgen/feature/HugeFungusFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/HugeFungusFeature.java
+@@ -121,9 +121,12 @@ public record HugeFungusFeature(
+                 radius++;
+             }
+ 
++            // Natural caps leave the lower interior empty. Planted fungi still remove blocks there.
++            boolean rimOnly = !this.planted && dy < hatStartY + 3 && dy != totalHeight;
+             for (int dx = -radius; dx <= radius; dx++) {
+-                for (int dz = -radius; dz <= radius; dz++) {
+-                    boolean isEdgeX = dx == -radius || dx == radius;
++                boolean isEdgeX = dx == -radius || dx == radius;
++                int stepZ = rimOnly && !isEdgeX ? 2 * radius : 1;
++                for (int dz = -radius; dz <= radius; dz += stepZ) {
+                     boolean isEdgeZ = dz == -radius || dz == radius;
+                     boolean inside = !isEdgeX && !isEdgeZ && dy != totalHeight;
+                     boolean corner = isEdgeX && isEdgeZ;
