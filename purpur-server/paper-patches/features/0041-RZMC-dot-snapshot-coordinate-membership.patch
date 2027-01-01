@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:36:21 +0500
+Subject: [PATCH] RZMC v1.25: Correct snapshot coordinate and membership
+ queries
+
+---
+ .../craftbukkit/CraftChunkSnapshot.java       | 33 ++++++++++++++++---
+ 1 file changed, 28 insertions(+), 5 deletions(-)
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftChunkSnapshot.java b/src/main/java/org/bukkit/craftbukkit/CraftChunkSnapshot.java
+index 196816843..11e0cffc3 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftChunkSnapshot.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftChunkSnapshot.java
+@@ -78,7 +78,7 @@ public class CraftChunkSnapshot implements ChunkSnapshot {
+ 
+         Predicate<BlockState> filter = Predicates.equalTo(((CraftBlockData) block).getState());
+         for (PalettedContainer<BlockState> palette : this.blockIds) {
+-            if (palette.maybeHas(filter)) {
++            if (containsUsedValue(palette, filter, 16)) {
+                 return true;
+             }
+         }
+@@ -89,10 +89,11 @@ public class CraftChunkSnapshot implements ChunkSnapshot {
+     @Override
+     public boolean contains(Biome biome) {
+         Preconditions.checkArgument(biome != null, "Biome cannot be null");
++        Preconditions.checkState(this.biome != null, "ChunkSnapshot created without biome. Please call getSnapshot with includeBiome=true");
+ 
+         Predicate<Holder<net.minecraft.world.level.biome.Biome>> filter = Predicates.equalTo(CraftBiome.bukkitToMinecraftHolder(biome));
+         for (PalettedContainerRO<Holder<net.minecraft.world.level.biome.Biome>> palette : this.biome) {
+-            if (palette.maybeHas(filter)) {
++            if (containsUsedValue(palette, filter, 4)) {
+                 return true;
+             }
+         }
+@@ -100,6 +101,23 @@ public class CraftChunkSnapshot implements ChunkSnapshot {
+         return false;
+     }
+ 
++    // RZMC - palette entries may include values that are no longer used in any cell.
++    private static <T> boolean containsUsedValue(PalettedContainerRO<T> palette, Predicate<T> filter, int size) {
++        if (!palette.maybeHas(filter)) {
++            return false;
++        }
++        for (int y = 0; y < size; ++y) {
++            for (int z = 0; z < size; ++z) {
++                for (int x = 0; x < size; ++x) {
++                    if (filter.test(palette.get(x, y, z))) {
++                        return true;
++                    }
++                }
++            }
++        }
++        return false;
++    }
++
+     @Override
+     public Material getBlockType(int x, int y, int z) {
+         this.validateChunkCoordinates(x, y, z);
+@@ -142,14 +160,14 @@ public class CraftChunkSnapshot implements ChunkSnapshot {
+     @Override
+     public final int getHighestBlockYAt(int x, int z) {
+         Preconditions.checkState(this.heightmap != null, "ChunkSnapshot created without height map. Please call getSnapshot with includeMaxblocky=true");
+-        this.validateChunkCoordinates(x, 0, z);
++        this.validateChunkCoordinates(x, this.minHeight, z);
+ 
+         return this.heightmap.getHighestTaken(x, z);
+     }
+ 
+     @Override
+     public final Biome getBiome(int x, int z) {
+-        return this.getBiome(x, 0, z);
++        return this.getBiome(x, this.getLegacyBiomeY(), z);
+     }
+ 
+     @Override
+@@ -163,7 +181,7 @@ public class CraftChunkSnapshot implements ChunkSnapshot {
+ 
+     @Override
+     public final double getRawBiomeTemperature(int x, int z) {
+-        return this.getRawBiomeTemperature(x, 0, z);
++        return this.getRawBiomeTemperature(x, this.getLegacyBiomeY(), z);
+     }
+ 
+     @Override
+@@ -185,6 +203,11 @@ public class CraftChunkSnapshot implements ChunkSnapshot {
+         return this.empty[sy];
+     }
+ 
++    private int getLegacyBiomeY() {
++        // Keep the historical Y=0 lookup when it is inside the world.
++        return Math.max(this.minHeight, Math.min(this.maxHeight, 0));
++    }
++
+     private int getSectionIndex(int y) {
+         return (y - this.minHeight) >> 4;
+     }
