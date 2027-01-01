@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:21:33 +0500
+Subject: [PATCH] RZMC v0.38: Restore world state and Bukkit block consistency
+
+Port from the previous RZMC source tree; original patches: legacy-adapted-0026-RZMC-world.patch
+
+diff --git a/net/minecraft/world/entity/ai/village/poi/PoiSection.java b/net/minecraft/world/entity/ai/village/poi/PoiSection.java
+index c708f45..e1f1458 100644
+--- a/net/minecraft/world/entity/ai/village/poi/PoiSection.java
++++ b/net/minecraft/world/entity/ai/village/poi/PoiSection.java
+@@ -143,7 +143,12 @@ public class PoiSection implements ca.spottedleaf.moonrise.patches.chunk_system.
+             this.clear();
+             updater.accept((blockPos, poiType) -> {
+                 short key = SectionPos.sectionRelativePos(blockPos);
+-                PoiRecord newRecord = oldRecords.computeIfAbsent(key, k -> new PoiRecord(blockPos, poiType, this.setDirty));
++                PoiRecord newRecord = oldRecords.get(key);
++                // RZMC - only retain occupancy if the POI type is unchanged.
++                if (newRecord == null || !poiType.equals(newRecord.getPoiType())) {
++                    newRecord = new PoiRecord(blockPos, poiType, this.setDirty);
++                    oldRecords.put(key, newRecord);
++                }
+                 this.add(newRecord);
+             });
+             this.isValid = true;
+diff --git a/net/minecraft/world/entity/raid/Raid.java b/net/minecraft/world/entity/raid/Raid.java
+index 9291ff8..7b26b20 100644
+--- a/net/minecraft/world/entity/raid/Raid.java
++++ b/net/minecraft/world/entity/raid/Raid.java
+@@ -313,6 +313,7 @@ public class Raid {
+                     } else {
+                         org.bukkit.craftbukkit.event.CraftEventFactory.callRaidStopEvent(level, this, org.bukkit.event.raid.RaidStopEvent.Reason.NOT_IN_VILLAGE); // CraftBukkit
+                         this.stop();
++                        return;
+                     }
+                 }
+ 
+@@ -617,7 +618,7 @@ public class Raid {
+     }
+ 
+     public void updateBossbar() {
+-        this.raidEvent.setProgress(Mth.clamp(this.getHealthOfLivingRaiders() / this.totalHealth, 0.0F, 1.0F));
++        this.raidEvent.setProgress(this.totalHealth > 0.0F ? Mth.clamp(this.getHealthOfLivingRaiders() / this.totalHealth, 0.0F, 1.0F) : 0.0F);
+     }
+ 
+     public float getHealthOfLivingRaiders() {
+diff --git a/net/minecraft/world/level/block/ChangeOverTimeBlock.java b/net/minecraft/world/level/block/ChangeOverTimeBlock.java
+index ed8d8e3..a123321 100644
+--- a/net/minecraft/world/level/block/ChangeOverTimeBlock.java
++++ b/net/minecraft/world/level/block/ChangeOverTimeBlock.java
+@@ -25,6 +25,11 @@ public interface ChangeOverTimeBlock<T extends Enum<T>> {
+     T getAge();
+ 
+     default Optional<BlockState> getNextState(final BlockState state, final ServerLevel level, final BlockPos pos, final RandomSource random) {
++        // RZMC - when disabled, proximity must not veto the intrinsic oxidation decision.
++        if (level.purpurConfig.disableOxidationProximityPenalty) {
++            return random.nextFloat() < this.getChanceModifier() ? this.getNext(state) : Optional.empty();
++        }
++
+         int ownAge = this.getAge().ordinal();
+         MutableInt sameAgeCount = new MutableInt(0);
+         MutableInt olderCount = new MutableInt(0);
+diff --git a/net/minecraft/world/level/block/entity/BellBlockEntity.java b/net/minecraft/world/level/block/entity/BellBlockEntity.java
+index d6e8e13..638a5ef 100644
+--- a/net/minecraft/world/level/block/entity/BellBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BellBlockEntity.java
+@@ -109,7 +109,7 @@ public class BellBlockEntity extends BlockEntity {
+ 
+     private void updateEntities() {
+         BlockPos blockPos = this.getBlockPos();
+-        if (this.level.getGameTime() > this.lastRingTimestamp + 60L || this.nearbyEntities == null) {
++        if (this.level.getGameTime() > this.lastRingTimestamp + 60L || this.nearbyEntities == null || this.nearbyEntities.isEmpty()) {
+             this.lastRingTimestamp = this.level.getGameTime();
+             AABB aabb = new AABB(blockPos).inflate(48.0);
+             this.nearbyEntities = this.level.getEntitiesOfClass(LivingEntity.class, aabb);
+diff --git a/net/minecraft/world/level/block/entity/BrewingStandBlockEntity.java b/net/minecraft/world/level/block/entity/BrewingStandBlockEntity.java
+index bc59b6e..f457926 100644
+--- a/net/minecraft/world/level/block/entity/BrewingStandBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BrewingStandBlockEntity.java
+@@ -198,13 +198,13 @@ public class BrewingStandBlockEntity extends BaseContainerBlockEntity implements
+             setChanged(level, pos, selfState);
+         }
+ 
+-        boolean brewable = isBrewable(level, entity);
++        boolean brewable = (entity.brewTime > 0 || entity.fuel > 0) && isBrewable(level, entity);
+         boolean isBrewing = entity.brewTime > 0;
+         ItemStack ingredient = entity.items.get(3);
+         if (isBrewing) {
+             entity.brewTime--;
+             boolean isDoneBrewing = entity.brewTime == 0;
+-            if (isDoneBrewing && brewable) {
++            if (isDoneBrewing && brewable && ingredient.is(entity.ingredient)) {
+                 doBrew(level, pos, entity);
+             } else if (!brewable || !ingredient.is(entity.ingredient)) {
+                 entity.brewTime = 0;
+@@ -225,9 +225,17 @@ public class BrewingStandBlockEntity extends BaseContainerBlockEntity implements
+             entity.totalBrewTime = event.getRecipeBrewTime();
+             // Paper end - call BrewingStartEvent
+             entity.ingredient = ingredient.getItem();
++            if (entity.brewTime == 0 && items.get(3).is(entity.ingredient) && isBrewable(level, entity)) {
++                doBrew(level, pos, entity);
++            }
+             setChanged(level, pos, selfState);
+         }
+ 
++        boolean[] last = entity.lastPotionCount;
++        if (last != null && last[0] == !items.get(0).isEmpty()
++            && last[1] == !items.get(1).isEmpty() && last[2] == !items.get(2).isEmpty()) {
++            return;
++        }
+         boolean[] newCount = entity.getPotionBits();
+         if (!Arrays.equals(newCount, entity.lastPotionCount)) {
+             entity.lastPotionCount = newCount;
+diff --git a/net/minecraft/world/level/block/entity/EnchantingTableBlockEntity.java b/net/minecraft/world/level/block/entity/EnchantingTableBlockEntity.java
+index faadee8..6c0d298 100644
+--- a/net/minecraft/world/level/block/entity/EnchantingTableBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/EnchantingTableBlockEntity.java
+@@ -145,7 +145,10 @@ public class EnchantingTableBlockEntity extends BlockEntity implements Nameable
+     }
+ 
+     public void setLapis(int lapis) {
+-        this.lapis = lapis;
++        if (this.lapis != lapis) {
++            this.lapis = lapis;
++            this.setChanged();
++        }
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/level/chunk/ChunkAccess.java b/net/minecraft/world/level/chunk/ChunkAccess.java
+index 39ea719..549a223 100644
+--- a/net/minecraft/world/level/chunk/ChunkAccess.java
++++ b/net/minecraft/world/level/chunk/ChunkAccess.java
+@@ -346,7 +346,7 @@ public abstract class ChunkAccess implements LightChunk, StructureAccess, BiomeR
+     }
+ 
+     public boolean tryMarkSaved() {
+-        if (this.unsaved) {
++        if (this.unsaved || this.persistentDataContainer.dirty()) { // RZMC - acknowledge PDC-only saves.
+             this.unsaved = false;
+             this.persistentDataContainer.dirty(false); // CraftBukkit - SPIGOT-6814: chunk was saved, pdc is no longer dirty
+             return true;
+diff --git a/net/minecraft/world/level/chunk/ChunkGenerator.java b/net/minecraft/world/level/chunk/ChunkGenerator.java
+index 221657b..3e39ce8 100644
+--- a/net/minecraft/world/level/chunk/ChunkGenerator.java
++++ b/net/minecraft/world/level/chunk/ChunkGenerator.java
+@@ -363,6 +363,9 @@ public abstract class ChunkGenerator {
+                 ChunkAccess chunk = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevelReader)level).moonrise$syncLoadNonFull(chunkTarget.x(), chunkTarget.z(), ChunkStatus.STRUCTURE_STARTS); // Paper - rewrite chunk system
+                 StructureStart start = structureManager.getStartForStructure(structure.value(), chunk);
+                 if (start != null && start.isValid() && (!createReference || tryAddReference(structureManager, start))) {
++                    if (createReference) {
++                        chunk.markUnsaved(); // RZMC - persist the successful change to the structure start.
++                    }
+                     return Pair.of(config.getLocatePos(start.getChunkPos()), structure);
+                 }
+             }

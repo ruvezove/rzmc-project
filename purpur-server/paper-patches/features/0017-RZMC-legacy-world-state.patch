@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:21:33 +0500
+Subject: [PATCH] RZMC v0.38: Restore world state and Bukkit block consistency
+
+Port from the previous RZMC source tree; original patches: 0007-RZMC-world.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftChunk.java b/src/main/java/org/bukkit/craftbukkit/CraftChunk.java
+index f8254b3ec..a44358f88 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftChunk.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftChunk.java
+@@ -233,7 +233,12 @@ public class CraftChunk implements Chunk {
+     public void setInhabitedTime(long ticks) {
+         Preconditions.checkArgument(ticks >= 0, "ticks cannot be negative");
+ 
+-        this.getHandle(ChunkStatus.STRUCTURE_STARTS).setInhabitedTime(ticks);
++        ChunkAccess chunk = this.getHandle(ChunkStatus.STRUCTURE_STARTS);
++        long previous = chunk.getInhabitedTime();
++        chunk.setInhabitedTime(ticks);
++        if (previous != ticks) {
++            chunk.markUnsaved(); // RZMC - persist explicit API changes.
++        }
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftBell.java b/src/main/java/org/bukkit/craftbukkit/block/CraftBell.java
+index a972ce61e..5eb188c17 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftBell.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftBell.java
+@@ -16,10 +16,18 @@ public class CraftBell extends CraftBlockEntityState<BellBlockEntity> implements
+ 
+     public CraftBell(World world, BellBlockEntity blockEntity, boolean useSnapshot) {
+         super(world, blockEntity, useSnapshot);
++        this.getSnapshot().ticks = blockEntity.ticks;
++        this.getSnapshot().shaking = blockEntity.shaking;
++        this.getSnapshot().resonating = blockEntity.resonating;
++        this.getSnapshot().resonationTicks = blockEntity.resonationTicks;
+     }
+ 
+     protected CraftBell(CraftBell state, Location location) {
+         super(state, location);
++        this.getSnapshot().ticks = state.getSnapshot().ticks;
++        this.getSnapshot().shaking = state.getSnapshot().shaking;
++        this.getSnapshot().resonating = state.getSnapshot().resonating;
++        this.getSnapshot().resonationTicks = state.getSnapshot().resonationTicks;
+     }
+ 
+     @Override
+@@ -52,7 +60,7 @@ public class CraftBell extends CraftBlockEntityState<BellBlockEntity> implements
+ 
+     @Override
+     public int getResonatingTicks() {
+-        return this.isResonating() ? this.getSnapshot().ticks : 0;
++        return this.isResonating() ? this.getSnapshot().resonationTicks : 0;
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/data/CraftBlockData.java b/src/main/java/org/bukkit/craftbukkit/block/data/CraftBlockData.java
+index 67fb59617..7b98122bd 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/data/CraftBlockData.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/data/CraftBlockData.java
+@@ -110,9 +110,13 @@ public class CraftBlockData implements BlockData {
+             return true;
+         }
+ 
+-        // If that failed, do a merge and check
++        // Compare explicitly parsed properties without materializing a merged copy.
+         if (craft.parsedStates != null) {
+-            return this.merge(data).equals(this);
++            for (int i = 0; i < craft.parsedStates.size(); i++) {
++                Property.Value<?> v = craft.parsedStates.get(i);
++                if (!v.value().equals(this.state.getValue(v.property()))) return false;
++            }
++            return true;
+         }
+         return false;
+     }
+@@ -461,16 +465,11 @@ public class CraftBlockData implements BlockData {
+     }
+ 
+     public static CraftBlockData fromString(@Nullable BlockType blockType, @Nullable String data) {
+-        StringBuilder serializedData = new StringBuilder();
++        String key = data == null ? "" : data;
+         if (blockType != null) {
+-            serializedData.append(blockType.key().asString());
+-        }
+-
+-        if (data != null) {
+-            serializedData.append(data);
++            key = blockType.key().asString() + key;
+         }
+-
+-        CraftBlockData cached = ENCODER_CACHE.computeIfAbsent(serializedData.toString(), CraftBlockData::parseData);
++        CraftBlockData cached = ENCODER_CACHE.computeIfAbsent(key, CraftBlockData::parseData);
+         return (CraftBlockData) cached.clone();
+     }
+ 
+@@ -591,12 +590,20 @@ public class CraftBlockData implements BlockData {
+ 
+     @Override
+     public void rotate(StructureRotation rotation) {
+-        this.state = this.state.rotate(Rotation.valueOf(rotation.name()));
++        BlockState changed = this.state.rotate(Rotation.valueOf(rotation.name()));
++        if (changed != this.state) {
++            this.parsedStates = null;
++            this.state = changed;
++        }
+     }
+ 
+     @Override
+     public void mirror(Mirror mirror) {
+-        this.state = this.state.mirror(net.minecraft.world.level.block.Mirror.valueOf(mirror.name()));
++        BlockState changed = this.state.mirror(net.minecraft.world.level.block.Mirror.valueOf(mirror.name()));
++        if (changed != this.state) {
++            this.parsedStates = null;
++            this.state = changed;
++        }
+     }
+ 
+     @Override
+@@ -607,7 +614,10 @@ public class CraftBlockData implements BlockData {
+             otherState = BlockState.copyProperty(this.state, otherState, property);
+         }
+ 
+-        other.state = otherState;
++        if (other.state != otherState) {
++            other.parsedStates = null;
++            other.state = otherState;
++        }
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/persistence/CraftPersistentDataContainer.java b/src/main/java/org/bukkit/craftbukkit/persistence/CraftPersistentDataContainer.java
+index d1d10acda..020a97656 100644
+--- a/src/main/java/org/bukkit/craftbukkit/persistence/CraftPersistentDataContainer.java
++++ b/src/main/java/org/bukkit/craftbukkit/persistence/CraftPersistentDataContainer.java
+@@ -77,11 +77,15 @@ public class CraftPersistentDataContainer extends io.papermc.paper.persistence.P
+         Preconditions.checkArgument(other != null, "The target container cannot be null");
+ 
+         CraftPersistentDataContainer target = (CraftPersistentDataContainer) other;
+-        if (replace) {
+-            target.customDataTags.putAll(this.customDataTags);
+-        } else {
+-            this.customDataTags.forEach(target.customDataTags::putIfAbsent);
++        if (target == this) {
++            return;
+         }
++        // RZMC - use the target's virtual mutation hook so dirty containers are marked for saving.
++        this.customDataTags.forEach((key, tag) -> {
++            if (replace || target.customDataTags.get(key) == null) {
++                target.put(key, tag);
++            }
++        });
+     }
+ 
+     @Override
