@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:26:31 +0500
+Subject: [PATCH] RZMC v0.57: Restore damage metadata and resin event API
+
+Port from the previous RZMC source tree; original patches: 0220-RZMC-14616-damage-source-weapon.patch, 0221-RZMC-14646-resin-spread-event.patch
+
+diff --git a/src/main/java/io/papermc/paper/event/block/ResinClumpSpreadEvent.java b/src/main/java/io/papermc/paper/event/block/ResinClumpSpreadEvent.java
+new file mode 100644
+index 000000000..a86e7a078
+--- /dev/null
++++ b/src/main/java/io/papermc/paper/event/block/ResinClumpSpreadEvent.java
+@@ -0,0 +1,58 @@
++package io.papermc.paper.event.block;
++
++import org.bukkit.block.Block;
++import org.bukkit.block.BlockState;
++import org.bukkit.block.CreakingHeart;
++import org.bukkit.entity.Creaking;
++import org.bukkit.entity.Entity;
++import org.bukkit.event.HandlerList;
++import org.bukkit.event.block.BlockSpreadEvent;
++import org.jetbrains.annotations.ApiStatus;
++import org.jetbrains.annotations.NotNull;
++import org.jetbrains.annotations.Nullable;
++
++/**
++ * Fired before a creaking heart spreads resin, including additional faces on an
++ * existing clump. Manual block placement does not trigger this event.
++ */
++@ApiStatus.Experimental
++public class ResinClumpSpreadEvent extends BlockSpreadEvent {
++    private static final HandlerList HANDLER_LIST = new HandlerList();
++    private final @Nullable Entity causingEntity;
++
++    @ApiStatus.Internal
++    public ResinClumpSpreadEvent(final @NotNull Block block, final @NotNull Block source, final @NotNull BlockState newState, final @Nullable Entity causingEntity) {
++        super(block, source, newState);
++        this.causingEntity = causingEntity;
++    }
++
++    /**
++     * Returns the current protector of the source creaking heart, if present.
++     *
++     * @return the protector, or null
++     */
++    public @Nullable Creaking getCreaking() {
++        if (this.getSource().getState() instanceof CreakingHeart heart) {
++            return heart.getCreaking();
++        }
++        return null;
++    }
++
++    /**
++     * Returns the entity responsible for triggering this spread, if known.
++     *
++     * @return the responsible entity, or null
++     */
++    public @Nullable Entity getCausingEntity() {
++        return this.causingEntity;
++    }
++
++    @Override
++    public @NotNull HandlerList getHandlers() {
++        return HANDLER_LIST;
++    }
++
++    public static @NotNull HandlerList getHandlerList() {
++        return HANDLER_LIST;
++    }
++}
+diff --git a/src/main/java/org/bukkit/damage/DamageSource.java b/src/main/java/org/bukkit/damage/DamageSource.java
+index 7cb679155..6e30902f5 100644
+--- a/src/main/java/org/bukkit/damage/DamageSource.java
++++ b/src/main/java/org/bukkit/damage/DamageSource.java
+@@ -4,6 +4,7 @@ import io.papermc.paper.InternalAPIBridge;
+ import net.kyori.adventure.pointer.Pointers;
+ import org.bukkit.Location;
+ import org.bukkit.entity.Entity;
++import org.bukkit.inventory.ItemStack;
+ import org.jetbrains.annotations.ApiStatus;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+@@ -47,6 +48,23 @@ public interface DamageSource {
+     @Nullable
+     public Entity getDirectEntity();
+ 
++    /**
++     * Gets a copy of the item used as a weapon by the direct entity of this source.
++     * For a projectile, this may be the item that launched it.
++     * This is a live lookup, not a damage-time snapshot: a living entity may have
++     * changed its held item when this method is called later.
++     *
++     * @return a weapon item copy, or null if unavailable
++     * @see Entity#getWeapon()
++     */
++    @Nullable
++    @ApiStatus.Experimental
++    public default ItemStack getWeapon() {
++        Entity direct = this.getDirectEntity();
++        ItemStack weapon = direct == null ? null : direct.getWeapon();
++        return weapon == null ? null : weapon.clone();
++    }
++
+     /**
+      * Get the {@link Location} from where the damage originated. This will only
+      * be present if an entity did not cause the damage.

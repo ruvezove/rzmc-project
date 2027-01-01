@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:26:30 +0500
+Subject: [PATCH] RZMC v0.57: Restore damage metadata and resin event API
+
+Port from the previous RZMC source tree; original patches: 0221-RZMC-14646-resin-spread-event.patch
+
+diff --git a/net/minecraft/world/entity/monster/creaking/Creaking.java b/net/minecraft/world/entity/monster/creaking/Creaking.java
+index 42086ce..aacc04b 100644
+--- a/net/minecraft/world/entity/monster/creaking/Creaking.java
++++ b/net/minecraft/world/entity/monster/creaking/Creaking.java
+@@ -201,7 +201,7 @@ public class Creaking extends Monster {
+                 )
+              {
+                 if (responsiblePlayer != null) {
+-                    creakingHeartBlockEntity.creakingHurt();
++                    creakingHeartBlockEntity.creakingHurt(responsiblePlayer);
+                 }
+ 
+                 this.playHurtSound(source);
+diff --git a/net/minecraft/world/level/block/entity/CreakingHeartBlockEntity.java b/net/minecraft/world/level/block/entity/CreakingHeartBlockEntity.java
+index 9272f75..8f4e252 100644
+--- a/net/minecraft/world/level/block/entity/CreakingHeartBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/CreakingHeartBlockEntity.java
+@@ -226,6 +226,10 @@ public class CreakingHeartBlockEntity extends BlockEntity {
+     }
+ 
+     public void creakingHurt() {
++        this.creakingHurt(null);
++    }
++
++    public void creakingHurt(final @Nullable Entity responsibleEntity) {
+         Optional<Creaking> creaking = this.getCreakingProtector();
+         if (!creaking.isEmpty()) {
+             if (this.level instanceof ServerLevel serverLevel) {
+@@ -235,7 +239,7 @@ public class CreakingHeartBlockEntity extends BlockEntity {
+                         int numberOfClumps = this.level.getRandom().nextIntBetweenInclusive(2, 3);
+ 
+                         for (int i = 0; i < numberOfClumps; i++) {
+-                            this.spreadResin(serverLevel).ifPresent(blockPos -> {
++                            this.spreadResin(serverLevel, responsibleEntity).ifPresent(blockPos -> {
+                                 this.level.playSound(null, blockPos, SoundEvents.RESIN_PLACE, SoundSource.BLOCKS, 1.0F, 1.0F);
+                                 this.level.gameEvent(GameEvent.BLOCK_PLACE, blockPos, GameEvent.Context.of(this.getBlockState()));
+                             });
+@@ -250,6 +254,10 @@ public class CreakingHeartBlockEntity extends BlockEntity {
+     }
+ 
+     public Optional<BlockPos> spreadResin(final ServerLevel level) {
++        return this.spreadResin(level, null);
++    }
++
++    public Optional<BlockPos> spreadResin(final ServerLevel level, final @Nullable Entity responsibleEntity) {
+         RandomSource random = level.getRandom();
+         Mutable<BlockPos> placedResin = new MutableObject<>(null);
+         BlockPos.breadthFirstTraversal(this.worldPosition, 2, 64, (pos, acceptor) -> {
+@@ -275,7 +283,10 @@ public class CreakingHeartBlockEntity extends BlockEntity {
+                 }
+ 
+                 if (neighbourState.is(Blocks.RESIN_CLUMP) && !MultifaceBlock.hasFace(neighbourState, opposite)) {
+-                    level.setBlockAndUpdate(neightbourPos, neighbourState.setValue(MultifaceBlock.getFaceProperty(opposite), true));
++                    if (!org.bukkit.craftbukkit.event.CraftEventFactory.handleResinClumpSpreadEvent(level, this.worldPosition, neightbourPos,
++                        neighbourState.setValue(MultifaceBlock.getFaceProperty(opposite), true), responsibleEntity)) {
++                        return BlockPos.TraversalNodeStatus.STOP;
++                    }
+                     placedResin.setValue(neightbourPos);
+                     return BlockPos.TraversalNodeStatus.STOP;
+                 }

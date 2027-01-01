@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:26:31 +0500
+Subject: [PATCH] RZMC v0.57: Restore damage metadata and resin event API
+
+Port from the previous RZMC source tree; original patches: 0220-RZMC-14616-damage-source-weapon.patch, 0221-RZMC-14646-resin-spread-event.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/damage/CraftDamageSource.java b/src/main/java/org/bukkit/craftbukkit/damage/CraftDamageSource.java
+index adb33885d..769735750 100644
+--- a/src/main/java/org/bukkit/craftbukkit/damage/CraftDamageSource.java
++++ b/src/main/java/org/bukkit/craftbukkit/damage/CraftDamageSource.java
+@@ -7,10 +7,12 @@ import net.minecraft.world.phys.Vec3;
+ import org.bukkit.Location;
+ import org.bukkit.World;
+ import org.bukkit.craftbukkit.entity.CraftEntity;
++import org.bukkit.craftbukkit.inventory.CraftItemStack;
+ import org.bukkit.craftbukkit.util.CraftLocation;
+ import org.bukkit.damage.DamageSource;
+ import org.bukkit.damage.DamageType;
+ import org.bukkit.entity.Entity;
++import org.bukkit.inventory.ItemStack;
+ 
+ public class CraftDamageSource implements DamageSource {
+ 
+@@ -45,6 +47,11 @@ public class CraftDamageSource implements DamageSource {
+         return Optionull.map(this.getHandle().getDirectEntity(), net.minecraft.world.entity.Entity::getBukkitEntity);
+     }
+ 
++    @Override
++    public ItemStack getWeapon() {
++        return Optionull.map(this.getHandle().getWeaponItem(), CraftItemStack::asBukkitCopy);
++    }
++
+     @Override
+     public Location getDamageLocation() {
+         return Optionull.map(this.getHandle().sourcePositionRaw(), sourcePos -> CraftLocation.toBukkit(sourcePos, this.getCausingEntityWorld()));
+diff --git a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+index 3bfb4db0d..70b57d1b1 100644
+--- a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
++++ b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+@@ -951,6 +951,20 @@ public class CraftEventFactory {
+         return false;
+     }
+ 
++    public static boolean handleResinClumpSpreadEvent(final Level level, final BlockPos source, final BlockPos target,
++        final net.minecraft.world.level.block.state.BlockState state, final @org.jspecify.annotations.Nullable Entity causingEntity) {
++        final int flags = net.minecraft.world.level.block.Block.UPDATE_ALL;
++        if (io.papermc.paper.event.block.ResinClumpSpreadEvent.getHandlerList().getRegisteredListeners().length == 0) {
++            level.setBlockAndUpdate(target, state);
++            return true;
++        }
++        final CraftBlockState snapshot = CraftBlockStates.getBlockState(level, target);
++        snapshot.setBlock(state);
++        final io.papermc.paper.event.block.ResinClumpSpreadEvent event = new io.papermc.paper.event.block.ResinClumpSpreadEvent(
++            snapshot.getBlock(), CraftBlock.at(level, source), snapshot, causingEntity == null ? null : causingEntity.getBukkitEntity());
++        return event.callEvent() && snapshot.place(flags);
++    }
++
+     public static BlockPos sourceBlockOverride = null; // SPIGOT-7068: Add source block override, not the most elegant way but better than passing down a BlockPos up to five methods deep.
+ 
+     public static boolean handleBlockSpreadEvent(LevelAccessor level, BlockPos source, BlockPos target, net.minecraft.world.level.block.state.BlockState state, @net.minecraft.world.level.block.Block.UpdateFlags int flags) {
