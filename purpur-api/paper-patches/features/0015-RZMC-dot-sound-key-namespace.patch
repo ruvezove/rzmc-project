@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:36:36 +0500
+Subject: [PATCH] RZMC v1.32: Preserve registered sound namespaces
+
+---
+ src/main/java/org/bukkit/entity/Player.java | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/main/java/org/bukkit/entity/Player.java b/src/main/java/org/bukkit/entity/Player.java
+index a926963ce..e76f2f10e 100644
+--- a/src/main/java/org/bukkit/entity/Player.java
++++ b/src/main/java/org/bukkit/entity/Player.java
+@@ -890,7 +890,7 @@ public interface Player extends HumanEntity, Conversable, OfflinePlayer, PluginM
+      * @param category the category of the sound
+      */
+     default void stopSound(Sound sound, @Nullable SoundCategory category) {
+-        this.stopSound(sound.getKey().getKey(), category);
++        this.stopSound(sound.getKey().asString(), category);
+     }
+ 
+     /**
