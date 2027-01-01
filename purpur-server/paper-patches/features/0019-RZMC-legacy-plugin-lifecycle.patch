@@ -1,0 +1,218 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:21:47 +0500
+Subject: [PATCH] RZMC v0.43: Restore plugin lifecycle and scheduler cleanup
+
+Port from the previous RZMC source tree; original patches: 0008-RZMC-events.patch
+
+diff --git a/src/main/java/io/papermc/paper/plugin/lifecycle/event/LifecycleEventRunner.java b/src/main/java/io/papermc/paper/plugin/lifecycle/event/LifecycleEventRunner.java
+index 9146f18a6..ef151892d 100644
+--- a/src/main/java/io/papermc/paper/plugin/lifecycle/event/LifecycleEventRunner.java
++++ b/src/main/java/io/papermc/paper/plugin/lifecycle/event/LifecycleEventRunner.java
+@@ -48,21 +48,37 @@ public class LifecycleEventRunner {
+ 
+     public <O extends LifecycleEventOwner, E extends PaperLifecycleEvent> void callEvent(final LifecycleEventType<O, ? super E, ?> eventType, final E event, final Predicate<? super O> ownerPredicate) {
+         final AbstractLifecycleEventType<O, ? super E, ?> lifecycleEventType = (AbstractLifecycleEventType<O, ? super E, ?>) eventType;
+-        lifecycleEventType.forEachHandler(event, registeredHandler -> {
++        @Nullable Throwable primary = null;
++        try {
++            lifecycleEventType.forEachHandler(event, registeredHandler -> {
++                try {
++                    if (event instanceof final OwnerAwareLifecycleEvent<?> ownerAwareEvent) {
++                        ownerAwareGenericHelper(ownerAwareEvent, registeredHandler.owner());
++                    }
++                    registeredHandler.lifecycleEventHandler().run(event);
++                } catch (final Throwable ex) {
++                    throw new RuntimeException("Could not run '%s' lifecycle event handler from %s".formatted(lifecycleEventType.name(), registeredHandler.owner().getPluginMeta().getDisplayName()), ex);
++                } finally {
++                    if (event instanceof final OwnerAwareLifecycleEvent<?> ownerAwareEvent) {
++                        ownerAwareEvent.setOwner(null);
++                    }
++                }
++            }, handler -> ownerPredicate.test(handler.owner()));
++        } catch (final RuntimeException | Error failure) {
++            primary = failure;
++            throw failure;
++        } finally {
+             try {
+-                if (event instanceof final OwnerAwareLifecycleEvent<?> ownerAwareEvent) {
+-                    ownerAwareGenericHelper(ownerAwareEvent, registeredHandler.owner());
++                event.invalidate();
++            } catch (final RuntimeException | Error cleanup) {
++                if (primary == null) {
++                    throw cleanup;
+                 }
+-                registeredHandler.lifecycleEventHandler().run(event);
+-            } catch (final Throwable ex) {
+-                throw new RuntimeException("Could not run '%s' lifecycle event handler from %s".formatted(lifecycleEventType.name(), registeredHandler.owner().getPluginMeta().getDisplayName()), ex);
+-            } finally {
+-                if (event instanceof final OwnerAwareLifecycleEvent<?> ownerAwareEvent) {
+-                    ownerAwareEvent.setOwner(null);
++                if (primary != cleanup) {
++                    primary.addSuppressed(cleanup);
+                 }
+             }
+-        }, handler -> ownerPredicate.test(handler.owner()));
+-        event.invalidate();
++        }
+     }
+ 
+     private static <O extends LifecycleEventOwner> void ownerAwareGenericHelper(final OwnerAwareLifecycleEvent<O> event, final LifecycleEventOwner possibleOwner) {
+diff --git a/src/main/java/io/papermc/paper/plugin/lifecycle/event/types/MonitorableLifecycleEventType.java b/src/main/java/io/papermc/paper/plugin/lifecycle/event/types/MonitorableLifecycleEventType.java
+index abb969cf6..7999d47d0 100644
+--- a/src/main/java/io/papermc/paper/plugin/lifecycle/event/types/MonitorableLifecycleEventType.java
++++ b/src/main/java/io/papermc/paper/plugin/lifecycle/event/types/MonitorableLifecycleEventType.java
+@@ -59,5 +59,12 @@ public class MonitorableLifecycleEventType<O extends LifecycleEventOwner, E exte
+     @Override
+     public void removeMatching(final Predicate<RegisteredHandler<O, E>> predicate) {
+         this.handlers.removeIf(predicate);
++        int boundary = 0;
++        for (final RegisteredHandler<O, E> handler : this.handlers) {
++            if (!((MonitorLifecycleEventHandlerConfigurationImpl<?, ?>) handler.config()).isMonitor()) {
++                ++boundary;
++            }
++        }
++        this.nonMonitorIdx = boundary;
+     }
+ }
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/source/DirectoryProviderSource.java b/src/main/java/io/papermc/paper/plugin/provider/source/DirectoryProviderSource.java
+index b6dcbd88e..00fbd93e0 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/source/DirectoryProviderSource.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/source/DirectoryProviderSource.java
+@@ -65,9 +65,10 @@ public class DirectoryProviderSource implements ProviderSource<Path, List<Path>>
+     }
+ 
+     private void walkFiles(Path context, Consumer<Path> consumer) throws IOException {
+-        Files.walk(context, 1, FileVisitOption.FOLLOW_LINKS)
+-            .filter(this::isValidFile)
+-            .forEach(consumer);
++        try (var files = Files.walk(context, 1, FileVisitOption.FOLLOW_LINKS)) {
++            files.filter(this::isValidFile)
++                .forEach(consumer);
++        }
+     }
+ 
+     public boolean isValidFile(Path path) {
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/source/FileProviderSource.java b/src/main/java/io/papermc/paper/plugin/provider/source/FileProviderSource.java
+index 9661f033b..0c24f50fa 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/source/FileProviderSource.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/source/FileProviderSource.java
+@@ -62,26 +62,54 @@ public class FileProviderSource implements ProviderSource<Path, Path> {
+         String source = this.contextChecker.apply(context);
+ 
+         JarFile file = new JarFile(context.toFile(), true, JarFile.OPEN_READ, JarFile.runtimeVersion());
+-        PluginFileType<?, ?> type = PluginFileType.guessType(file);
+-        if (type == null) {
+-            // Throw IAE wrapped in RE to prevent callers from considering this a "invalid parameter" as caller ignores IAE.
+-            // TODO: This needs some heavy rework, using illegal argument exception to signal an actual failure is less than ideal.
+-            if (file.getEntry("META-INF/versions.list") != null) {
+-                throw new RuntimeException(new IllegalArgumentException(context + " appears to be a server jar! Server jars do not belong in the plugin folder."));
++        final PluginFileType<?, ?> type;
++        try {
++            type = PluginFileType.guessType(file);
++            if (type == null) {
++                // Throw IAE wrapped in RE to prevent callers from considering this a "invalid parameter" as caller ignores IAE.
++                // TODO: This needs some heavy rework, using illegal argument exception to signal an actual failure is less than ideal.
++                if (file.getEntry("META-INF/versions.list") != null) {
++                    throw new RuntimeException(new IllegalArgumentException(context + " appears to be a server jar! Server jars do not belong in the plugin folder."));
++                }
++
++                throw new RuntimeException(
++                    new IllegalArgumentException(source + " does not contain a " + String.join(" or ", PluginFileType.getConfigTypes()) + "! Could not determine plugin type, cannot load a plugin from it!")
++                );
+             }
+ 
+-            throw new RuntimeException(
+-                new IllegalArgumentException(source + " does not contain a " + String.join(" or ", PluginFileType.getConfigTypes()) + "! Could not determine plugin type, cannot load a plugin from it!")
+-            );
++        } catch (Throwable failure) {
++            closeRejected(file, failure);
++            throw failure;
+         }
++        registerParsed(type, entrypointHandler, file, context);
++    }
+ 
+-        final PluginMeta config = type.getConfig(file);
+-        if ((config.getName().equals("spark") && config.getMainClass().equals("me.lucko.spark.bukkit.BukkitSparkPlugin")) && !SparksFly.isPluginPreferred()) {
+-            LOGGER.info("The spark plugin will not be loaded as this server bundles the spark profiler.");
++    private static <T, C extends PluginMeta> void registerParsed(PluginFileType<T, C> type, EntrypointHandler entrypointHandler, JarFile file, Path context) throws Exception {
++        final C config;
++        final boolean skipSpark;
++        try {
++            config = type.getConfig(file);
++            skipSpark = (config.getName().equals("spark") && config.getMainClass().equals("me.lucko.spark.bukkit.BukkitSparkPlugin")) && !SparksFly.isPluginPreferred();
++            if (skipSpark) {
++                LOGGER.info("The spark plugin will not be loaded as this server bundles the spark profiler.");
++            }
++        } catch (Throwable failure) {
++            closeRejected(file, failure);
++            throw failure;
++        }
++        if (skipSpark) {
++            file.close();
+             return;
+         }
++        type.registerParsed(entrypointHandler, file, context, config);
++    }
+ 
+-        type.register(entrypointHandler, file, context);
++    private static void closeRejected(JarFile file, Throwable failure) {
++        try {
++            file.close();
++        } catch (Throwable closeFailure) {
++            failure.addSuppressed(closeFailure);
++        }
+     }
+ 
+     /**
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/type/PluginFileType.java b/src/main/java/io/papermc/paper/plugin/provider/type/PluginFileType.java
+index e5a5fcacc..9ba0e10c6 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/type/PluginFileType.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/type/PluginFileType.java
+@@ -68,7 +68,10 @@ public abstract class PluginFileType<T, C extends PluginMeta> {
+     }
+ 
+     public T register(EntrypointHandler entrypointHandler, JarFile file, Path context) throws Exception {
+-        C config = this.getConfig(file);
++        return this.registerParsed(entrypointHandler, file, context, this.getConfig(file));
++    }
++
++    public T registerParsed(EntrypointHandler entrypointHandler, JarFile file, Path context, C config) throws Exception {
+         T provider = this.factory.build(file, config, context);
+         this.register(entrypointHandler, provider);
+         return provider;
+diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaAsyncScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaAsyncScheduler.java
+index 34add668c..32629188c 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaAsyncScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaAsyncScheduler.java
+@@ -8,9 +8,8 @@ import java.util.Objects;
+ import java.util.Set;
+ import java.util.concurrent.ConcurrentHashMap;
+ import java.util.concurrent.Executor;
+-import java.util.concurrent.Executors;
+-import java.util.concurrent.ScheduledExecutorService;
+ import java.util.concurrent.ScheduledFuture;
++import java.util.concurrent.ScheduledThreadPoolExecutor;
+ import java.util.concurrent.SynchronousQueue;
+ import java.util.concurrent.ThreadFactory;
+ import java.util.concurrent.ThreadPoolExecutor;
+@@ -43,7 +42,7 @@ public final class FoliaAsyncScheduler implements AsyncScheduler {
+         }
+     );
+ 
+-    private final ScheduledExecutorService timerThread = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
++    private final ScheduledThreadPoolExecutor timerThread = new ScheduledThreadPoolExecutor(1, new ThreadFactory() {
+         @Override
+         public Thread newThread(final Runnable run) {
+             final Thread ret = new Thread(run);
+@@ -58,6 +57,10 @@ public final class FoliaAsyncScheduler implements AsyncScheduler {
+         }
+     });
+ 
++    {
++        this.timerThread.setRemoveOnCancelPolicy(true);
++    }
++
+     private final Set<AsyncScheduledTask> tasks = ConcurrentHashMap.newKeySet();
+ 
+     @Override
