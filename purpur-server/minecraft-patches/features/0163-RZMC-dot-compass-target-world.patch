@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:36:25 +0500
+Subject: [PATCH] RZMC v1.27: Preserve compass target dimension
+
+---
+ .../server/network/ServerCommonPacketListenerImpl.java       | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+index 2abf31a..f3737e4 100644
+--- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+@@ -349,7 +349,10 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+         if (packet == null) {
+             return;
+         } else if (packet instanceof net.minecraft.network.protocol.game.ClientboundSetDefaultSpawnPositionPacket defaultSpawnPositionPacket && this instanceof ServerGamePacketListenerImpl serverGamePacketListener) {
+-            serverGamePacketListener.player.compassTarget = org.bukkit.craftbukkit.util.CraftLocation.toBukkit(defaultSpawnPositionPacket.respawnData().pos(), serverGamePacketListener.getPlayer().level());
++            final var respawnData = defaultSpawnPositionPacket.respawnData();
++            final var targetLevel = this.server.getLevel(respawnData.dimension());
++            // RZMC - use the target dimension, not the receiving player's current world.
++            serverGamePacketListener.player.compassTarget = org.bukkit.craftbukkit.util.CraftLocation.toBukkit(respawnData.pos(), targetLevel == null ? (org.bukkit.World) null : targetLevel.getWorld());
+         }
+         // CraftBukkit end
+         if (packet.isTerminal()) {
