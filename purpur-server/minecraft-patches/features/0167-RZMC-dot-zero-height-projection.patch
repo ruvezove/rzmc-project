@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:59:25 +0500
+Subject: [PATCH] RZMC v1.36: Respect zero projection height
+
+---
+ .../level/levelgen/feature/ProjectedRandomPatchySquare.java     | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/net/minecraft/world/level/levelgen/feature/ProjectedRandomPatchySquare.java b/net/minecraft/world/level/levelgen/feature/ProjectedRandomPatchySquare.java
+index 6cb6a46..65894a0 100644
+--- a/net/minecraft/world/level/levelgen/feature/ProjectedRandomPatchySquare.java
++++ b/net/minecraft/world/level/levelgen/feature/ProjectedRandomPatchySquare.java
+@@ -48,7 +48,7 @@ public record ProjectedRandomPatchySquare(Holder<BlockStateProvider> block, Bloc
+                     basePos.setWithOffset(pos, dx, 0, dz);
+                     int drop = this.maxProjectionHeight;
+ 
+-                    while (this.projectThrough.test(level, tmpPos.setWithOffset(basePos, Direction.DOWN))) {
++                    while (drop > 0 && this.projectThrough.test(level, tmpPos.setWithOffset(basePos, Direction.DOWN))) {
+                         basePos.move(Direction.DOWN);
+                         if (--drop <= 0) {
+                             break;
