@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:35:54 +0500
+Subject: [PATCH] RZMC v0.85: Correct mushroom coral and root feature placement
+
+Port from the previous RZMC source tree; original patches: 0436-RZMC-Astra-N106.patch, 0437-RZMC-Astra-N196.patch, 0438-RZMC-Astra-N178.patch
+
+diff --git a/net/minecraft/world/level/levelgen/feature/AbstractHugeMushroomFeature.java b/net/minecraft/world/level/levelgen/feature/AbstractHugeMushroomFeature.java
+index 30bce7b..40e9d6b 100644
+--- a/net/minecraft/world/level/levelgen/feature/AbstractHugeMushroomFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/AbstractHugeMushroomFeature.java
+@@ -60,10 +60,12 @@ public interface AbstractHugeMushroomFeature extends Feature {
+             }
+ 
+             for (int dy = 0; dy <= treeHeight; dy++) {
+-                int radius = this.getTreeRadiusForHeight(-1, -1, this.foliageRadius(), dy);
++                int radius = this.getTreeRadiusForHeight(-1, treeHeight, this.foliageRadius(), dy);
+ 
+                 for (int dx = -radius; dx <= radius; dx++) {
+                     for (int dz = -radius; dz <= radius; dz++) {
++                        // Always check the central stem. Check other cells only where the cap needs space.
++                        if ((dx != 0 || dz != 0) && !this.occupiesCapCell(dx, dz, radius, dy, treeHeight)) continue;
+                         BlockState state = level.getBlockState(blockPos.setWithOffset(origin, dx, dy, dz));
+                         if (!state.isAir() && !state.is(BlockTags.LEAVES)) {
+                             return false;
+@@ -91,6 +93,10 @@ public interface AbstractHugeMushroomFeature extends Feature {
+         return true;
+     }
+ 
++    default boolean occupiesCapCell(final int dx, final int dz, final int radius, final int dy, final int treeHeight) {
++        return true;
++    }
++
+     int getTreeRadiusForHeight(final int trunkHeight, final int treeHeight, final int leafRadius, final int yo);
+ 
+     void makeCap(final WorldGenLevel level, final RandomSource random, final BlockPos origin, final int treeHeight, final BlockPos.MutableBlockPos blockPos);
+diff --git a/net/minecraft/world/level/levelgen/feature/CoralTreeFeature.java b/net/minecraft/world/level/levelgen/feature/CoralTreeFeature.java
+index 4d001d0..d2c08a2 100644
+--- a/net/minecraft/world/level/levelgen/feature/CoralTreeFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/CoralTreeFeature.java
+@@ -28,7 +28,7 @@ public record CoralTreeFeature(Holder<PlacedFeature> feature) implements Feature
+ 
+         for (int i = 0; i < trunckHeight; i++) {
+             if (!this.feature.value().place(level, chunkGenerator, random, mutPos)) {
+-                return true;
++                return i > 0; // Keep partial trunks, but a failed first segment placed nothing.
+             }
+ 
+             mutPos.move(Direction.UP);
+diff --git a/net/minecraft/world/level/levelgen/feature/HugeRedMushroomFeature.java b/net/minecraft/world/level/levelgen/feature/HugeRedMushroomFeature.java
+index 9806fdc..bc31748 100644
+--- a/net/minecraft/world/level/levelgen/feature/HugeRedMushroomFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/HugeRedMushroomFeature.java
+@@ -38,18 +38,12 @@ public record HugeRedMushroomFeature(
+         final WorldGenLevel level, final RandomSource random, final BlockPos origin, final int treeHeight, final BlockPos.MutableBlockPos blockPos
+     ) {
+         for (int dy = treeHeight - 3; dy <= treeHeight; dy++) {
+-            int radius = dy < treeHeight ? this.foliageRadius : this.foliageRadius - 1;
++            int radius = this.getTreeRadiusForHeight(-1, treeHeight, this.foliageRadius, dy);
+             int center = this.foliageRadius - 2;
+ 
+             for (int dx = -radius; dx <= radius; dx++) {
+                 for (int dz = -radius; dz <= radius; dz++) {
+-                    boolean minX = dx == -radius;
+-                    boolean maxX = dx == radius;
+-                    boolean minZ = dz == -radius;
+-                    boolean maxZ = dz == radius;
+-                    boolean xEdge = minX || maxX;
+-                    boolean zEdge = minZ || maxZ;
+-                    if (dy >= treeHeight || xEdge != zEdge) {
++                    if (this.occupiesCapCell(dx, dz, radius, dy, treeHeight)) {
+                         blockPos.setWithOffset(origin, dx, dy, dz);
+                         BlockState state = this.capProvider.value().getState(level, random, origin);
+                         if (state.hasProperty(HugeMushroomBlock.WEST)
+@@ -73,13 +67,12 @@ public record HugeRedMushroomFeature(
+ 
+     @Override
+     public int getTreeRadiusForHeight(final int trunkHeight, final int treeHeight, final int leafRadius, final int yo) {
+-        int radius = 0;
+-        if (yo < treeHeight && yo >= treeHeight - 3) {
+-            radius = leafRadius;
+-        } else if (yo == treeHeight) {
+-            radius = leafRadius;
+-        }
++        if (yo == treeHeight) return leafRadius - 1;
++        return yo >= treeHeight - 3 && yo < treeHeight ? leafRadius : 0;
++    }
+ 
+-        return radius;
++    @Override
++    public boolean occupiesCapCell(final int dx, final int dz, final int radius, final int dy, final int treeHeight) {
++        return dy == treeHeight || (Math.abs(dx) == radius) != (Math.abs(dz) == radius);
+     }
+ }
+diff --git a/net/minecraft/world/level/levelgen/feature/RootSystemFeature.java b/net/minecraft/world/level/levelgen/feature/RootSystemFeature.java
+index ef10b5f..8e77676 100644
+--- a/net/minecraft/world/level/levelgen/feature/RootSystemFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/RootSystemFeature.java
+@@ -70,10 +70,10 @@ public record RootSystemFeature(
+         }
+ 
+         BlockPos.MutableBlockPos workingPos = origin.mutable();
+-        if (this.placeDirtAndTree(level, chunkGenerator, random, workingPos, origin)) {
+-            this.placeRoots(level, random, origin, workingPos);
++        if (!this.placeDirtAndTree(level, chunkGenerator, random, workingPos, origin)) {
++            return false;
+         }
+-
++        this.placeRoots(level, random, origin, workingPos);
+         return true;
+     }
+ 
