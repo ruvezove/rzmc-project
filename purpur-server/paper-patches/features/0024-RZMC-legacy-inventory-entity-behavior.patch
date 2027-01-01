@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:26:34 +0500
+Subject: [PATCH] RZMC v0.58: Restore ordinary inventory and entity item
+ behavior
+
+Port from the previous RZMC source tree; original patches: 0222-RZMC-14511-player-give-parity.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+index e869a3dc3..79d08bff1 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+@@ -3353,13 +3353,27 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+         final ImmutableList.Builder<ItemStack> leftovers = ImmutableList.builder();
+         for (final ItemStack item : items) {
+             final net.minecraft.world.item.ItemStack nmsStack = CraftItemStack.asNMSCopy(item);
+-            final boolean added = handle.getInventory().add(nmsStack);
+-            if (added && nmsStack.isEmpty()) continue; // Item was fully added, neither a drop nor a leftover is needed.
++            final int initialCount = nmsStack.getCount();
++            final net.minecraft.world.item.ItemStack animationStack = nmsStack.copy();
++            handle.getInventory().add(nmsStack);
++            final int addedCount = initialCount - nmsStack.getCount();
++            if (addedCount > 0) {
++                animationStack.setCount(addedCount);
++                final ItemEntity animation = handle.createItemStackToDrop(animationStack, false, false);
++                if (animation != null) {
++                    animation.makeFakeItem();
++                    handle.level().addFreshEntity(animation);
++                }
++            }
++            if (nmsStack.isEmpty()) continue;
+ 
+             leftovers.add(CraftItemStack.asBukkitCopy(nmsStack)); // Insert copy to avoid mutation to the dropped item from affecting leftovers
+             if (!dropIfFull) continue;
+ 
+-            final ItemEntity entity = handle.drop(nmsStack, true, Prediction.PREDICTED);
++            final ItemEntity entity = handle.dropForGive(nmsStack, drop -> {
++                drop.setPickupDelay(0);
++                drop.setOwner(handle.getUUID());
++            });
+             if (entity != null) drops.add((Item) entity.getBukkitEntity());
+         }
+ 

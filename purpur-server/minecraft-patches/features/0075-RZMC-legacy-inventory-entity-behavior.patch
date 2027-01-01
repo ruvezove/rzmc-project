@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:26:34 +0500
+Subject: [PATCH] RZMC v0.58: Restore ordinary inventory and entity item
+ behavior
+
+Port from the previous RZMC source tree; original patches: 0222-RZMC-14511-player-give-parity.patch, 0231-RZMC-preserve-baby-fox-held-item.patch, 0241-RZMC-051-issue-14234-close-event-source.patch
+
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 6183989..2bf8149 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -846,12 +846,24 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     }
+ 
+     public @Nullable ItemEntity drop(final ItemStack itemStack, final boolean thrownFromHand, final Prediction prediction, final boolean randomly, final boolean callEvent, final java.util.function.@Nullable Consumer<org.bukkit.entity.Item> entityOperation) {
++        return this.drop(itemStack, thrownFromHand, prediction, randomly, callEvent, entityOperation, true);
++    }
++
++    // The Player#give API is an inventory operation, not a hand throw.
++    public final @Nullable ItemEntity dropForGive(final ItemStack itemStack, final java.util.function.Consumer<org.bukkit.entity.Item> entityOperation) {
++        return this.drop(itemStack, false, Prediction.PREDICTED, false, true, entityOperation, false);
++    }
++
++    private @Nullable ItemEntity drop(final ItemStack itemStack, final boolean thrownFromHand, final Prediction prediction, final boolean randomly,
++            final boolean callEvent, final java.util.function.@Nullable Consumer<org.bukkit.entity.Item> entityOperation, final boolean swing) {
+         // Paper end - Extend dropItem API
+         if (itemStack.isEmpty()) {
+             return null;
+         }
+ 
+-        this.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, prediction != Prediction.PREDICTED);
++        if (swing) {
++            this.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, prediction != Prediction.PREDICTED);
++        }
+         if (this.level().isClientSide()) {
+             return null;
+         }
+diff --git a/net/minecraft/world/entity/animal/fox/Fox.java b/net/minecraft/world/entity/animal/fox/Fox.java
+index 341285b..b2f6eeb 100644
+--- a/net/minecraft/world/entity/animal/fox/Fox.java
++++ b/net/minecraft/world/entity/animal/fox/Fox.java
+@@ -837,16 +837,20 @@ public class Fox extends Animal {
+         return slot == EquipmentSlot.MAINHAND;
+     }
+ 
+-    protected void dropAllDeathLootDisabled(final ServerLevel level, final DamageSource source) {
+-        // Paper end
+-        ItemStack itemStack = this.getItemBySlot(EquipmentSlot.MAINHAND);
+-        if (!itemStack.isEmpty()) {
+-            this.spawnAtLocation(level, itemStack);
+-            this.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
++    @Override
++    protected void dropAllDeathLoot(final ServerLevel level, final DamageSource source) {
++        // RZMC - Paper #14453: preserve the baby fox's held item through ordinary death processing.
++        if (this.isBaby() && level.getGameRules().get(GameRules.MOB_DROPS)
++            && !(source.is(net.minecraft.world.damagesource.DamageTypes.CRAMMING) && level.purpurConfig.disableDropsOnCrammingDeath)) {
++            ItemStack held = this.getItemBySlot(EquipmentSlot.MAINHAND);
++            if (!held.isEmpty()) {
++                this.spawnAtLocation(level, held.copy());
++                this.postDeathEventTasks.add(() -> this.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY));
++            }
+         }
+-
+         super.dropAllDeathLoot(level, source);
+     }
++    // Paper end - Fix MC-153010
+ 
+     public static boolean isPathClear(final Fox fox, final LivingEntity target) {
+         double zdiff = target.getZ() - fox.getZ();
+diff --git a/net/minecraft/world/level/block/entity/ContainerOpenersCounter.java b/net/minecraft/world/level/block/entity/ContainerOpenersCounter.java
+index 6aed471..216f27f 100644
+--- a/net/minecraft/world/level/block/entity/ContainerOpenersCounter.java
++++ b/net/minecraft/world/level/block/entity/ContainerOpenersCounter.java
+@@ -16,6 +16,8 @@ public abstract class ContainerOpenersCounter {
+     private static final int CHECK_TICK_DELAY = 5;
+     private int openCount;
+     private double maxInteractionRange;
++    private LivingEntity pendingCloseSource; // RZMC - consume on the next opener recheck
++    private int pendingCloseCount;
+     // CraftBukkit start
+     public boolean opened;
+     public void onOpenAPI(Level level, BlockPos pos, BlockState blockState) {
+@@ -74,6 +76,12 @@ public abstract class ContainerOpenersCounter {
+     public void decrementOpeners(final LivingEntity entity, final Level level, final BlockPos pos, final BlockState blockState) {
+         // Paper start - delay close callbacks
+         if (this.delayCallbacks()) {
++            if (this.pendingCloseCount < this.openCount) {
++                this.pendingCloseCount++;
++                this.pendingCloseSource = entity;
++            } else {
++                this.pendingCloseSource = null;
++            }
+             scheduleRecheck(level, pos, blockState, 1);
+             return;
+         }
+@@ -117,6 +125,9 @@ public abstract class ContainerOpenersCounter {
+     }
+ 
+     public void recheckOpeners(final Level level, final BlockPos pos, final BlockState blockState) {
++        LivingEntity closeSource = this.pendingCloseCount == this.openCount ? this.pendingCloseSource : null;
++        this.pendingCloseSource = null;
++        this.pendingCloseCount = 0;
+         List<ContainerUser> containerUsers = this.getEntitiesWithContainerOpen(level, pos);
+         this.maxInteractionRange = 0.0;
+ 
+@@ -146,7 +157,7 @@ public abstract class ContainerOpenersCounter {
+                 level.gameEvent(null, GameEvent.CONTAINER_OPEN, pos);
+             } else if (!isOpen) {
+                 this.onClose(level, pos, blockState);
+-                level.gameEvent(null, GameEvent.CONTAINER_CLOSE, pos);
++                level.gameEvent(closeSource != null && !closeSource.isRemoved() && closeSource.level() == level ? closeSource : null, GameEvent.CONTAINER_CLOSE, pos);
+             }
+ 
+             this.openCount = openCount;
