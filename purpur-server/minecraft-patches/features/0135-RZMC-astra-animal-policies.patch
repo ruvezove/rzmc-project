@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 21:04:44 +0500
+Subject: [PATCH] RZMC v0.99: Restore animal food and rain policies
+
+
+diff --git a/net/minecraft/world/entity/animal/bee/Bee.java b/net/minecraft/world/entity/animal/bee/Bee.java
+index 1ec514e..bc938e1 100644
+--- a/net/minecraft/world/entity/animal/bee/Bee.java
++++ b/net/minecraft/world/entity/animal/bee/Bee.java
+@@ -1224,7 +1224,7 @@ public class Bee extends Animal implements NeutralMob {
+                 return false;
+             } else if (Bee.this.hasNectar()) {
+                 return false;
+-            } else if (Bee.this.level().isRaining()) {
++            } else if (this.rainPreventsPollination()) {
+                 return false;
+             } else {
+                 Optional<BlockPos> nearbyPos = this.findNearbyFlower();
+@@ -1245,10 +1245,14 @@ public class Bee extends Animal implements NeutralMob {
+         public boolean canBeeContinueToUse() {
+             return this.pollinating
+                 && Bee.this.hasSavedFlowerPos()
+-                && !Bee.this.level().isRaining()
++                && !this.rainPreventsPollination()
+                 && (!this.hasPollinatedLongEnough() || Bee.this.random.nextFloat() < 0.2F);
+         }
+ 
++        private boolean rainPreventsPollination() {
++            return Bee.this.level().isRaining() && !Bee.this.level().purpurConfig.beeCanWorkInRain;
++        }
++
+         private boolean hasPollinatedLongEnough() {
+             return this.successfulPollinatingTicks > 400;
+         }
+diff --git a/net/minecraft/world/entity/animal/cow/AbstractCow.java b/net/minecraft/world/entity/animal/cow/AbstractCow.java
+index f4faa30..7f82f7f 100644
+--- a/net/minecraft/world/entity/animal/cow/AbstractCow.java
++++ b/net/minecraft/world/entity/animal/cow/AbstractCow.java
+@@ -42,7 +42,7 @@ public abstract class AbstractCow extends Animal {
+         this.goalSelector.addGoal(0, new org.purpurmc.purpur.entity.ai.HasRider(this)); // Purpur - Ridables
+         this.goalSelector.addGoal(1, new PanicGoal(this, 2.0));
+         this.goalSelector.addGoal(2, new BreedGoal(this, 1.0));
+-        this.goalSelector.addGoal(3, new TemptGoal(this, 1.25, i -> level().purpurConfig.cowFeedMushrooms > 0 && (i.is(net.minecraft.world.level.block.Blocks.RED_MUSHROOM.asItem()) || i.is(net.minecraft.world.level.block.Blocks.BROWN_MUSHROOM.asItem())) || i.is(ItemTags.COW_FOOD), false)); // Purpur - Cows eat mushrooms
++        this.goalSelector.addGoal(3, new TemptGoal(this, 1.25, i -> i.is(ItemTags.COW_FOOD) || this.canFeedMushroom(i), false)); // Purpur - Cows eat mushrooms
+         this.goalSelector.addGoal(4, new FollowParentGoal(this, 1.25));
+         this.goalSelector.addGoal(5, new WaterAvoidingRandomStrollGoal(this, 1.0));
+         this.goalSelector.addGoal(6, new LookAtPlayerGoal(this, Player.class, 6.0F));
+@@ -116,7 +116,7 @@ public abstract class AbstractCow extends Animal {
+                 if (rzmcCadence != null) rzmcCadence.complete(rzmcAccepted);
+             }
+         // Purpur start - Cows eat mushrooms - feed mushroom to change to mooshroom
+-        } else if (level().purpurConfig.cowFeedMushrooms > 0 && this.getType() != EntityTypes.MOOSHROOM && isMushroom(itemStack)) {
++        } else if (this.canFeedMushroom(itemStack)) {
+             return this.feedMushroom(player, itemStack);
+         // Purpur end - Cows eat mushrooms
+         } else {
+@@ -133,6 +133,10 @@ public abstract class AbstractCow extends Animal {
+     private int redMushroomsFed = 0;
+     private int brownMushroomsFed = 0;
+ 
++    private boolean canFeedMushroom(ItemStack stack) {
++        return this.level().purpurConfig.cowFeedMushrooms > 0 && this.getType() != EntityTypes.MOOSHROOM && this.isMushroom(stack);
++    }
++
+     private boolean isMushroom(ItemStack stack) {
+         return stack.getItem() == net.minecraft.world.level.block.Blocks.RED_MUSHROOM.asItem() || stack.getItem() == net.minecraft.world.level.block.Blocks.BROWN_MUSHROOM.asItem();
+     }
+diff --git a/net/minecraft/world/entity/animal/polarbear/PolarBear.java b/net/minecraft/world/entity/animal/polarbear/PolarBear.java
+index 46276e3..9aac045 100644
+--- a/net/minecraft/world/entity/animal/polarbear/PolarBear.java
++++ b/net/minecraft/world/entity/animal/polarbear/PolarBear.java
+@@ -173,7 +173,7 @@ public class PolarBear extends Animal implements NeutralMob {
+         // Purpur start - Breedable Polar Bears
+         if (level().purpurConfig.polarBearBreedableItem != null) {
+             this.goalSelector.addGoal(2, new net.minecraft.world.entity.ai.goal.BreedGoal(this, 1.0D));
+-            this.goalSelector.addGoal(3, new net.minecraft.world.entity.ai.goal.TemptGoal(this, 1.0D, net.minecraft.world.item.crafting.Ingredient.of(level().purpurConfig.polarBearBreedableItem), false));
++            this.goalSelector.addGoal(3, new net.minecraft.world.entity.ai.goal.TemptGoal(this, 1.0D, this::isFood, false));
+         }
+         // Purpur end - Breedable Polar Bears
+         this.goalSelector.addGoal(4, new FollowParentGoal(this, 1.25));

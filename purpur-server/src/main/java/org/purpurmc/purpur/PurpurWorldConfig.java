@@ -2625,7 +2625,7 @@ public class PurpurWorldConfig {
         polarBearScale = Mth.clamp(getDouble("mobs.polar_bear.attributes.scale", polarBearScale), 0.0625D, 16.0D);
         polarBearBreedableItemString = getString("mobs.polar_bear.breedable-item", polarBearBreedableItemString);
         Item item = BuiltInRegistries.ITEM.getValue(Identifier.parse(polarBearBreedableItemString));
-        if (item != Items.AIR) polarBearBreedableItem = item;
+        polarBearBreedableItem = item == Items.AIR ? null : item;
         if (PurpurConfig.version < 49) {
             int oldValue = getInt("mobs.polar_bear.breeding-delay-ticks", polarBearBreedingTicks);
             set("mobs.polar_bear.breeding-delay-ticks", null);
