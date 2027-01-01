@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:49:22 +0500
+Subject: [PATCH] RZMC v1.06: Startup configuration and property loading
+
+
+diff --git a/net/minecraft/server/Main.java b/net/minecraft/server/Main.java
+index 222e372..bdd07bb 100644
+--- a/net/minecraft/server/Main.java
++++ b/net/minecraft/server/Main.java
+@@ -128,6 +128,7 @@ public class Main {
+             // Paper end - Perf: Init DataConverter asynchronously
+             Util.startTimerHackThread();
+             Path settingsFile = Paths.get("server.properties");
++            LOGGER.info("Loading properties");
+             DedicatedServerSettings settings = new DedicatedServerSettings(options); // CraftBukkit - CLI argument support
+             settings.forceSave();
+             // Paper start
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index ac5d6b0..aa25aa2 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -118,7 +118,17 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+             notificationManager
+         );
+         this.settings = settings;
+-        this.setMotd(settings.getProperties().motd.get()); // Paper - set field from initial properties
++        String initialMotd = settings.getProperties().motd.get();
++        if (this.getClass() == DedicatedServer.class && settings.getProperties().wasStored()) {
++            // Main already wrote the normalized properties. Persist only a change from legacy text conversion.
++            super.setMotd(initialMotd);
++            String normalized = super.getMotd();
++            if (!normalized.equals(initialMotd)) {
++                settings.update(p -> p.motd.update(this.registryAccess(), normalized));
++            }
++        } else {
++            this.setMotd(initialMotd);
++        }
+         //this.rconConsoleSource = new RconConsoleSource(this); // CraftBukkit - remove field
+         this.serverTextFilter = ServerTextFilter.createFromConfig(settings.getProperties());
+         this.jsonRpcServer = jsonRpcServer;
+@@ -206,7 +216,6 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+         }
+         // Paper end - detect running as root
+ 
+-        LOGGER.info("Loading properties");
+         DedicatedServerProperties properties = this.settings.getProperties();
+         if (this.isSingleplayer()) {
+             this.setLocalIp("127.0.0.1");
+diff --git a/net/minecraft/server/dedicated/Settings.java b/net/minecraft/server/dedicated/Settings.java
+index aae1618..05bed34 100644
+--- a/net/minecraft/server/dedicated/Settings.java
++++ b/net/minecraft/server/dedicated/Settings.java
+@@ -26,6 +26,11 @@ import org.slf4j.Logger;
+ public abstract class Settings<T extends Settings<T>> {
+     private static final Logger LOGGER = LogUtils.getLogger();
+     public final Properties properties;
++    private boolean stored;
++
++    final boolean wasStored() {
++        return this.stored;
++    }
+     private static final boolean skipComments = Boolean.getBoolean("Paper.skipServerPropertiesComments"); // Paper - allow skipping server.properties comments
+     // CraftBukkit start
+     private joptsimple.OptionSet options = null;
+@@ -71,6 +76,7 @@ public abstract class Settings<T extends Settings<T>> {
+     }
+ 
+     public void store(final Path output) {
++        this.stored = false;
+         try /*(Writer os = Files.newBufferedWriter(output, StandardCharsets.UTF_8))*/ { // Paper
+             // CraftBukkit start - Don't attempt writing to file if it's read only
+             if (output.toFile().exists() && !output.toFile().canWrite()) {
+@@ -120,6 +126,7 @@ public abstract class Settings<T extends Settings<T>> {
+                 // Paper end - allow skipping server.properties comments
+                 this.properties.store(os, "Minecraft server properties");
+             }
++            this.stored = true;
+         } catch (IOException e) {
+             LOGGER.error("Failed to store properties to file: {}", output);
+         }

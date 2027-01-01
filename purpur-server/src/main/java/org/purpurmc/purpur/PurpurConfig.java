@@ -57,6 +57,8 @@ public class PurpurConfig {
     public static int version;
     static boolean verbose;
 
+    private static boolean blockCachesRefreshed;
+
     public static void init(File configFile) {
         CONFIG_FILE = configFile;
         config = new YamlConfiguration();
@@ -80,7 +82,18 @@ public class PurpurConfig {
         RzmcConfig.init(new File("rzmc.yml"), config);
         readConfig(PurpurConfig.class, null);
 
-        Block.BLOCK_STATE_REGISTRY.forEach(BlockBehaviour.BlockStateBase::initCache);
+        if (blockCachesRefreshed) {
+            // Keep the complete refresh for explicit reloads after extensions have started.
+            Block.BLOCK_STATE_REGISTRY.forEach(BlockBehaviour.BlockStateBase::initCache);
+        } else {
+            // Blocks has already initialized every state. Growth caps affect random ticking.
+            for (Block block : BuiltInRegistries.BLOCK) {
+                if (block instanceof net.minecraft.world.level.block.GrowingPlantHeadBlock) {
+                    block.getStateDefinition().getPossibleStates().forEach(BlockBehaviour.BlockStateBase::initCache);
+                }
+            }
+            blockCachesRefreshed = true;
+        }
     }
 
     protected static void log(String s) {

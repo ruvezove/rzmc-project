@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:49:22 +0500
+Subject: [PATCH] RZMC v1.06: Startup configuration and property loading
+
+
+diff --git a/src/main/java/org/bukkit/configuration/file/FileConfigurationOptions.java b/src/main/java/org/bukkit/configuration/file/FileConfigurationOptions.java
+index 800a34710..825084bf9 100644
+--- a/src/main/java/org/bukkit/configuration/file/FileConfigurationOptions.java
++++ b/src/main/java/org/bukkit/configuration/file/FileConfigurationOptions.java
+@@ -72,9 +72,21 @@ public class FileConfigurationOptions extends MemoryConfigurationOptions {
+     @NotNull
+     @Deprecated(since = "1.18.1")
+     public String header() {
+-        StringBuilder stringHeader = new StringBuilder();
++        if (header.isEmpty()) {
++            return "";
++        }
++        int capacity = header.size();
++        for (String line : header) {
++            if (line != null) {
++                capacity += line.length();
++            }
++        }
++        StringBuilder stringHeader = new StringBuilder(capacity);
+         for (String line : header) {
+-            stringHeader.append(line == null ? "\n" : line + "\n");
++            if (line != null) {
++                stringHeader.append(line);
++            }
++            stringHeader.append('\n');
+         }
+         return stringHeader.toString();
+     }
