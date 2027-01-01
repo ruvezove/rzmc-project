@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 02:58:52 +0500
+Subject: [PATCH] RZMC v1.15: Optional isolated terrain cleanup before
+ decoration
+
+
+diff --git a/net/minecraft/world/level/chunk/status/ChunkStatusTasks.java b/net/minecraft/world/level/chunk/status/ChunkStatusTasks.java
+index 55e2429..602557e 100644
+--- a/net/minecraft/world/level/chunk/status/ChunkStatusTasks.java
++++ b/net/minecraft/world/level/chunk/status/ChunkStatusTasks.java
+@@ -147,6 +147,16 @@ public class ChunkStatusTasks {
+         ServerLevel level = context.level();
+         WorldGenRegion region = new WorldGenRegion(level, chunks, step, chunk);
+         if (!SharedConstants.DEBUG_DISABLE_FEATURES) {
++            if (org.purpurmc.purpur.RzmcConfig.rzmcRemoveFloatingTerrain
++                && context.generator().getClass() == net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator.class
++                && RzmcTerrainCleanup.eligible(chunk)) {
++                ChunkPos pos = chunk.getPos();
++                RzmcTerrainCleanup.remove(chunk,
++                    region.getChunk(pos.x() - 1, pos.z(), ChunkStatus.TERRAIN),
++                    region.getChunk(pos.x() + 1, pos.z(), ChunkStatus.TERRAIN),
++                    region.getChunk(pos.x(), pos.z() - 1, ChunkStatus.TERRAIN),
++                    region.getChunk(pos.x(), pos.z() + 1, ChunkStatus.TERRAIN));
++            }
+             context.generator().applyBiomeDecoration(region, chunk, level.structureManager().forWorldGenRegion(region));
+         }
+ 
+diff --git a/net/minecraft/world/level/chunk/status/RzmcTerrainCleanup.java b/net/minecraft/world/level/chunk/status/RzmcTerrainCleanup.java
+new file mode 100644
+index 0000000..614de81
+--- /dev/null
++++ b/net/minecraft/world/level/chunk/status/RzmcTerrainCleanup.java
+@@ -0,0 +1,68 @@
++package net.minecraft.world.level.chunk.status;
++
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.Blocks;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.chunk.ChunkAccess;
++import net.minecraft.world.level.chunk.LevelChunkSection;
++import net.minecraft.world.level.chunk.ProtoChunk;
++
++// Only the natural terrain stage is eligible; never process a live or migrated chunk.
++final class RzmcTerrainCleanup {
++    private RzmcTerrainCleanup() {}
++
++    static boolean eligible(ChunkAccess chunk) {
++        return chunk.getClass() == ProtoChunk.class && chunk.getPersistedStatus() == ChunkStatus.TERRAIN
++            && chunk.getBlendingData() == null && chunk.getBelowZeroRetrogen() == null && chunk.getUpgradeData().isEmpty()
++            && chunk.getAllStarts().isEmpty() && chunk.getAllReferences().isEmpty();
++    }
++
++    private static boolean natural(BlockState state) {
++        return state.is(Blocks.STONE) || state.is(Blocks.DEEPSLATE) || state.is(Blocks.TUFF)
++            || state.is(Blocks.GRANITE) || state.is(Blocks.DIORITE) || state.is(Blocks.ANDESITE);
++    }
++
++    private static boolean neighborAir(ChunkAccess neighbor, int x, int y, int z) {
++        // A live, ungenerated or upgraded neighbor is unknown; preserve the border instead.
++        return neighbor != null && neighbor.getClass() == ProtoChunk.class
++            && neighbor.getPersistedStatus().isOrAfter(ChunkStatus.TERRAIN)
++            && !neighbor.getPersistedStatus().isOrAfter(ChunkStatus.FULL)
++            && neighbor.getBlendingData() == null && neighbor.getBelowZeroRetrogen() == null
++            && !neighbor.isOutsideBuildHeight(y) && neighbor.getBlockState(x, y, z).isAir();
++    }
++
++    static int remove(ChunkAccess chunk, ChunkAccess west, ChunkAccess east, ChunkAccess north, ChunkAccess south) {
++        if (!eligible(chunk)) return 0;
++        int baseX = chunk.getPos().getMinBlockX(), baseZ = chunk.getPos().getMinBlockZ();
++        int minY = chunk.getMinY(), maxY = chunk.getMaxY(), removed = 0;
++        LevelChunkSection[] sections = chunk.getSections();
++        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
++        for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
++            LevelChunkSection section = sections[sectionIndex];
++            if (section.hasOnlyAir() || !section.maybeHas(BlockState::isAir) || !section.maybeHas(RzmcTerrainCleanup::natural)) continue;
++            int baseY = minY + (sectionIndex << 4);
++            for (int localY = 0; localY < 16; localY++) {
++                int y = baseY + localY;
++                if (y <= minY || y >= maxY) continue;
++                LevelChunkSection below = localY == 0 ? sections[sectionIndex - 1] : section;
++                LevelChunkSection above = localY == 15 ? sections[sectionIndex + 1] : section;
++                int by = (localY - 1) & 15, ay = (localY + 1) & 15;
++                for (int z = 0; z < 16; z++) {
++                    for (int x = 0; x < 16; x++) {
++                        BlockState state = section.getBlockState(x, localY, z);
++                        if (state.isAir() || !below.getBlockState(x, by, z).isAir() || !above.getBlockState(x, ay, z).isAir() || !natural(state)) continue;
++                        int wx = baseX + x, wz = baseZ + z;
++                        if (!(x == 0 ? neighborAir(west, wx - 1, y, wz) : section.getBlockState(x - 1, localY, z).isAir())) continue;
++                        if (!(x == 15 ? neighborAir(east, wx + 1, y, wz) : section.getBlockState(x + 1, localY, z).isAir())) continue;
++                        if (!(z == 0 ? neighborAir(north, wx, y, wz - 1) : section.getBlockState(x, localY, z - 1).isAir())) continue;
++                        if (!(z == 15 ? neighborAir(south, wx, y, wz + 1) : section.getBlockState(x, localY, z + 1).isAir())) continue;
++                        chunk.setBlockState(pos.set(wx, y, wz), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
++                        removed++;
++                    }
++                }
++            }
++        }
++        return removed;
++    }
++}

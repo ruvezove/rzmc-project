@@ -28,6 +28,7 @@ public final class RzmcConfig {
     public static int rzmcInstantUseDelayTicks = 4;
     public static Map<String, Integer> rzmcProjectileCooldownOverrides = Map.of();
 
+    public static volatile boolean rzmcRemoveFloatingTerrain = false;
     public static boolean rzmcWorldGenEnabled = true;
     public static boolean rzmcChunkLoadingEnabled = true;
     public static boolean rzmcProtectDimensionHeight = false;
@@ -78,6 +79,7 @@ public final class RzmcConfig {
             next.addDefault("settings.world-height.migration-preflight.source-height", 384);
             next.addDefault("settings.world-height.migration-preflight.target-min-y", -64);
             next.addDefault("settings.world-height.migration-preflight.target-height", 448);
+            next.addDefault("settings.worldgen.remove-floating-terrain-blocks", false);
             next.addDefault("settings.worldgen.max-candidate-chunks", 16384);
             next.addDefault(BAD_PACKETS, true);
             next.addDefault(FAST_USE, true);
@@ -112,6 +114,7 @@ public final class RzmcConfig {
             rzmcInstantUseDelayTicks = Math.clamp(next.getInt(INSTANT_DELAY, 4), 1, 1200);
             rzmcProjectileCooldownOverrides = Map.copyOf(overrides);
             rzmcNativeBadPackets = next.getBoolean(BAD_PACKETS, true);
+            rzmcRemoveFloatingTerrain = next.getBoolean("settings.worldgen.remove-floating-terrain-blocks", false);
             rzmcWorldGenEnabled = next.getBoolean("settings.worldgen.enabled", true);
             rzmcChunkLoadingEnabled = next.getBoolean("settings.worldgen.loading-enabled", true);
             rzmcProtectDimensionHeight = next.getBoolean("settings.world-height.protect-existing-profiles", false);
