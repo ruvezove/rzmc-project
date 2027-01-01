@@ -12,12 +12,14 @@ import org.bukkit.configuration.file.YamlConfiguration;
 public final class RzmcConfig {
     private static final String BAD_PACKETS = "settings.security.native-bad-packets";
     private static final String FAST_USE = "settings.security.native-fast-use";
+    private static final String GHOST_ITEM = "settings.security.native-ghost-item";
     private static final String INSTANT_DELAY = "settings.security.instant-use-delay-ticks";
     private static final String COOLDOWNS = "settings.security.projectile-cooldowns";
-    private static final List<String> LEGACY_PATHS = List.of(BAD_PACKETS, FAST_USE, INSTANT_DELAY, COOLDOWNS);
+    private static final List<String> LEGACY_PATHS = List.of(BAD_PACKETS, FAST_USE, INSTANT_DELAY, COOLDOWNS, GHOST_ITEM);
 
     public static volatile boolean rzmcNativeBadPackets = true;
     public static boolean rzmcNativeFastUse = true;
+    public static boolean rzmcNativeGhostItem = true;
     public static int rzmcInstantUseDelayTicks = 4;
     public static Map<String, Integer> rzmcProjectileCooldownOverrides = Map.of();
 
@@ -43,6 +45,7 @@ public final class RzmcConfig {
             next.addDefault("settings.worldgen.max-candidate-chunks", 16384);
             next.addDefault(BAD_PACKETS, true);
             next.addDefault(FAST_USE, true);
+            next.addDefault(GHOST_ITEM, true);
             next.addDefault(INSTANT_DELAY, 4);
             if (!next.contains(COOLDOWNS, true)) next.createSection(COOLDOWNS);
             Map<String, Integer> overrides = new HashMap<>();
@@ -58,6 +61,7 @@ public final class RzmcConfig {
                 if (legacy.contains(path, true)) legacy.set(path, null);
             }
             rzmcNativeFastUse = next.getBoolean(FAST_USE, true);
+            rzmcNativeGhostItem = next.getBoolean(GHOST_ITEM, true);
             rzmcInstantUseDelayTicks = Math.clamp(next.getInt(INSTANT_DELAY, 4), 1, 1200);
             rzmcProjectileCooldownOverrides = Map.copyOf(overrides);
             rzmcNativeBadPackets = next.getBoolean(BAD_PACKETS, true);
