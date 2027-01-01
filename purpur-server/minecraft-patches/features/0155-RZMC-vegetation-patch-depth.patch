@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 03:31:03 +0500
+Subject: [PATCH] RZMC v1.16: Continue vegetation patch depth through matching
+ blocks
+
+
+diff --git a/net/minecraft/world/level/levelgen/feature/VegetationPatchFeature.java b/net/minecraft/world/level/levelgen/feature/VegetationPatchFeature.java
+index 329b637..461920f 100644
+--- a/net/minecraft/world/level/levelgen/feature/VegetationPatchFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/VegetationPatchFeature.java
+@@ -171,8 +171,8 @@ public class VegetationPatchFeature implements Feature {
+                 }
+ 
+                 level.setBlock(belowPos, stateToPlace, Block.UPDATE_CLIENTS);
+-                belowPos.move(this.surface.getDirection());
+             }
++            belowPos.move(this.surface.getDirection());
+         }
+ 
+         return true;
