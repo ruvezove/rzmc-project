@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 21:24:59 +0500
+Subject: [PATCH] BugFix v0.90: Send empty login chunks when terrain delivery
+ is disabled
+
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+index 608a5c7..cb47418 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+@@ -347,6 +347,9 @@ public final class RegionizedPlayerChunkLoader {
+ 
+         private final ArrayDeque<ChunkHolderManager.TicketOperation<?, ?>> delayedTicketOps = new ArrayDeque<>();
+         private final LongOpenHashSet sentChunks = new LongOpenHashSet();
++        // These are client-only placeholders. They are never registered as received world chunks.
++        private LongOpenHashSet rzmcPlaceholderChunks;
++        private int rzmcPlaceholderX = Integer.MIN_VALUE, rzmcPlaceholderZ = Integer.MIN_VALUE;
+ 
+         private static final byte CHUNK_TICKET_STAGE_NONE           = 0;
+         private static final byte CHUNK_TICKET_STAGE_LOADING        = 1;
+@@ -434,6 +437,44 @@ public final class RegionizedPlayerChunkLoader {
+             this.delayedTicketOps.addLast(op);
+         }
+ 
++        private void rzmcClearPlaceholders() {
++            if (this.rzmcPlaceholderChunks == null) return;
++            for (long key : this.rzmcPlaceholderChunks) {
++                this.player.connection.send(new ClientboundForgetLevelChunkPacket(
++                    new ChunkPos(CoordinateUtils.getChunkX(key), CoordinateUtils.getChunkZ(key))));
++            }
++            this.rzmcPlaceholderChunks = null;
++            this.rzmcPlaceholderX = this.rzmcPlaceholderZ = Integer.MIN_VALUE;
++        }
++
++        private void rzmcRefreshPlaceholders() {
++            if (this.rzmcCanSendChunks) {
++                this.rzmcClearPlaceholders();
++                return;
++            }
++            final int x = this.lastChunkX, z = this.lastChunkZ;
++            if (this.rzmcPlaceholderChunks != null && this.rzmcPlaceholderX == x && this.rzmcPlaceholderZ == z) return;
++            if (this.rzmcPlaceholderChunks == null) this.rzmcPlaceholderChunks = new LongOpenHashSet(9);
++            this.rzmcPlaceholderX = x;
++            this.rzmcPlaceholderZ = z;
++            // A bounded neighborhood lets the vanilla renderer finish the player's section.
++            for (var it = this.rzmcPlaceholderChunks.iterator(); it.hasNext();) {
++                long key = it.nextLong();
++                int oldX = CoordinateUtils.getChunkX(key), oldZ = CoordinateUtils.getChunkZ(key);
++                if (Math.abs(oldX - x) <= 1 && Math.abs(oldZ - z) <= 1) continue;
++                this.player.connection.send(new ClientboundForgetLevelChunkPacket(new ChunkPos(oldX, oldZ)));
++                it.remove();
++            }
++            for (int dz = -1; dz <= 1; ++dz) {
++                for (int dx = -1; dx <= 1; ++dx) {
++                    int chunkX = x + dx, chunkZ = z + dz;
++                    long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
++                    if (this.sentChunks.contains(key) || !this.rzmcPlaceholderChunks.add(key)) continue;
++                    this.player.connection.send(net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket.rzmcEmpty(this.world, chunkX, chunkZ));
++                }
++            }
++        }
++
+         private void sendChunk(final int chunkX, final int chunkZ) {
+             if (this.sentChunks.add(CoordinateUtils.getChunkKey(chunkX, chunkZ))) {
+                 ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
+@@ -675,6 +716,8 @@ public final class RegionizedPlayerChunkLoader {
+             if (this.removed) {
+                 throw new IllegalStateException("Ticking removed player chunk loader");
+             }
++            // The first queue tick runs after the login/respawn packets and chunk cache center.
++            this.rzmcRefreshPlaceholders();
+             final boolean readOnly = !org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled;
+             final LongArrayList temporarilyWaiting = readOnly ? new LongArrayList() : null;
+             // update rate limits
+@@ -1130,6 +1173,7 @@ public final class RegionizedPlayerChunkLoader {
+                 throw new IllegalStateException("Removing removed player chunk loader");
+             }
+             this.removed = true;
++            this.rzmcClearPlaceholders();
+             // sends the chunk unload packets
+             this.broadcastMap.remove();
+             // cleans up loading/generating tickets
+diff --git a/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java b/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
+index 06f0088..219ea04 100644
+--- a/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
++++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
+@@ -103,6 +103,27 @@ public class ClientboundLevelChunkPacketData {
+         this.blockEntitiesData = blockEntitiesData;
+     }
+ 
++    // RZMC - protocol-only empty chunk, without touching world storage or anti-xray.
++    public static ClientboundLevelChunkPacketData rzmcEmpty(net.minecraft.world.level.chunk.PalettedContainerFactory factory, int height, int sections) {
++        LevelChunkSection empty = new LevelChunkSection(factory.createForBlockStates(), factory.createForBiomes());
++        byte[] data = new byte[Math.multiplyExact(empty.getSerializedSize(), sections)];
++        FriendlyByteBuf output = new FriendlyByteBuf(Unpooled.wrappedBuffer(data));
++        try {
++            output.writerIndex(0);
++            for (int i = 0; i < sections; ++i) empty.write(output);
++            if (output.writerIndex() != data.length) throw new IllegalStateException("Invalid empty chunk section size");
++        } finally {
++            output.release();
++        }
++        Map<Heightmap.Types, long[]> maps = new EnumMap<>(Heightmap.Types.class);
++        for (Heightmap.Types type : Heightmap.Types.values()) {
++            if (type.sendToClient()) {
++                maps.put(type, new net.minecraft.util.SimpleBitStorage(net.minecraft.util.Mth.ceillog2(height + 1), 256).getRaw());
++            }
++        }
++        return new ClientboundLevelChunkPacketData(maps, data, List.of());
++    }
++
+     private static int calculateChunkSize(final LevelChunk chunk) {
+         int total = 0;
+ 
+diff --git a/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java b/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
+index 1b83d54..a656d4e 100644
+--- a/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
+@@ -70,6 +70,17 @@ public record ClientboundLevelChunkWithLightPacket(int x, int z, ClientboundLeve
+         // Paper end - Anti-Xray - Modify blocks
+     }
+ 
++    // RZMC - no actual terrain, light or block entities are read or sent.
++    public static ClientboundLevelChunkWithLightPacket rzmcEmpty(net.minecraft.server.level.ServerLevel level, int x, int z) {
++        BitSet emptyBlock = new BitSet();
++        emptyBlock.set(0, level.getSectionsCount() + 2);
++        BitSet emptySky = new BitSet();
++        if (level.dimensionType().hasSkyLight()) emptySky.set(0, level.getSectionsCount() + 2);
++        return new ClientboundLevelChunkWithLightPacket(x, z,
++            ClientboundLevelChunkPacketData.rzmcEmpty(level.palettedContainerFactory(), level.getHeight(), level.getSectionsCount()),
++            new ClientboundLightUpdatePacketData(new BitSet(), new BitSet(), emptySky, emptyBlock, java.util.List.of(), java.util.List.of()));
++    }
++
+     @Override
+     public PacketType<ClientboundLevelChunkWithLightPacket> type() {
+         return GamePacketTypes.CLIENTBOUND_LEVEL_CHUNK_WITH_LIGHT;
