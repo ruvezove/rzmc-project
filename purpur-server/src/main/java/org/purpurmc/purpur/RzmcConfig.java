@@ -50,6 +50,7 @@ public final class RzmcConfig {
             }
             next.options().header("RZMC configuration").copyDefaults(true);
             next.addDefault("settings.gameplay.protect-unopened-loot-containers", false);
+            RzmcWorldRules.addDefaults(next);
             next.addDefault("settings.worldgen.enabled", true);
             next.addDefault("settings.worldgen.loading-enabled", true);
             // Startup-only profile. Main reads the immutable claim before world registry loading.
@@ -95,6 +96,7 @@ public final class RzmcConfig {
                     if (value instanceof Integer ticks && ticks >= 0 && ticks <= 1200) overrides.put(key, ticks);
                 });
             }
+            RzmcWorldRules.load(next);
             next.save(file);
             // Do not remove the legacy copies before the new configuration is safely saved.
             for (String path : LEGACY_PATHS) {

@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 21:35:43 +0500
+Subject: [PATCH] RZMC v1.05: Configure world building limits and void damage
+
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index a99c9e2..db072a9 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -1002,7 +1002,8 @@ public abstract class Entity
+     public void checkBelowWorld() {
+         if (!this.level.getWorld().isVoidDamageEnabled()) return; // Paper - check if void damage is enabled on the world
+         // Paper start - Configurable nether ceiling damage
+-        if (this.getY() < (this.level.getMinY() + this.level.getWorld().getVoidDamageMinBuildHeightOffset()) || (this.level.getWorld().getEnvironment() == org.bukkit.World.Environment.NETHER // Paper - use configured min build height offset
++        if (org.purpurmc.purpur.RzmcWorldRules.damagesBelow(this.level.getWorld(), this.getY(),
++            this.level.getMinY() + this.level.getWorld().getVoidDamageMinBuildHeightOffset()) || (this.level.getWorld().getEnvironment() == org.bukkit.World.Environment.NETHER // Paper - use configured min build height offset
+             && this.level.paperConfig().environment.netherCeilingVoidDamageHeight.test(v -> this.getY() >= v)
+             && (!(this instanceof Player player) || !player.getAbilities().invulnerable))) {
+             // Paper end - Configurable nether ceiling damage
+diff --git a/net/minecraft/world/item/BlockItem.java b/net/minecraft/world/item/BlockItem.java
+index 4ca239d..2c5e84f 100644
+--- a/net/minecraft/world/item/BlockItem.java
++++ b/net/minecraft/world/item/BlockItem.java
+@@ -68,6 +68,14 @@ public class BlockItem extends Item {
+             return InteractionResult.FAIL;
+         }
+ 
++        if (updatedPlaceContext.getPlayer() instanceof ServerPlayer) {
++            Level targetLevel = updatedPlaceContext.getLevel();
++            int y = updatedPlaceContext.getClickedPos().getY();
++            if (!org.purpurmc.purpur.RzmcWorldRules.permitsBuild(targetLevel.getWorld(), y)
++                || (this instanceof DoubleHighBlockItem && !org.purpurmc.purpur.RzmcWorldRules.permitsBuild(targetLevel.getWorld(), y + 1))) {
++                return InteractionResult.FAIL;
++            }
++        }
+         BlockState placementState = this.getPlacementState(updatedPlaceContext);
+         final org.bukkit.block.BlockState previousState = org.bukkit.craftbukkit.block.CraftBlockStates.getBlockState(updatedPlaceContext.getLevel(), updatedPlaceContext.getClickedPos()); // Paper - Reset placed block on exception
+         if (placementState == null) {
+diff --git a/net/minecraft/world/item/BucketItem.java b/net/minecraft/world/item/BucketItem.java
+index d01155a..b4d6d7a 100644
+--- a/net/minecraft/world/item/BucketItem.java
++++ b/net/minecraft/world/item/BucketItem.java
+@@ -166,6 +166,12 @@ public class BucketItem extends Item implements DispensibleContainerItem {
+                 || block instanceof LiquidBlockContainer container && container.canPlaceLiquid(user, level, pos, blockState, this.content);
+             boolean canPlaceFluidInsideBlock = blockState.isAir() || placeLiquid && (!shiftKeyDown || hitResult == null);
+             if (canPlaceFluidInsideBlock) {
++                if (user instanceof net.minecraft.server.level.ServerPlayer player
++                    && !org.purpurmc.purpur.RzmcWorldRules.permitsBuild(level.getWorld(), pos.getY())) {
++                    player.containerMenu.sendAllDataToRemote();
++                    player.connection.rzmcSendLoadedBlockCorrection(player.level(), pos);
++                    return false;
++                }
+                 // CraftBukkit start
+                 if (user instanceof Player player) {
+                     org.bukkit.event.player.PlayerBucketEmptyEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerBucketEmptyEvent(level, player, pos, clicked, direction, itemStack, hand);
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index db5bbe0..3bee0db 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -457,7 +457,17 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+                     placeEvent = org.bukkit.craftbukkit.event.CraftEventFactory.callBlockPlaceEvent(level, player, hand, capturedBlockStates.getFirst(), pos);
+                 }
+ 
+-                if (placeEvent != null && (placeEvent.isCancelled() || !placeEvent.canBuild())) {
++                boolean rzmcDeniedPlacement = false;
++                if (usedItem instanceof BlockItem && player instanceof ServerPlayer) {
++                    for (var snapshot : capturedBlockStates) {
++                        if (snapshot.getHandle().getBlock() != level.getBlockState(snapshot.getPosition()).getBlock()
++                            && !org.purpurmc.purpur.RzmcWorldRules.permitsBuild(level.getWorld(), snapshot.getPosition().getY())) {
++                            rzmcDeniedPlacement = true;
++                            break;
++                        }
++                    }
++                }
++                if (rzmcDeniedPlacement || (placeEvent != null && (placeEvent.isCancelled() || !placeEvent.canBuild()))) {
+                     result = InteractionResult.FAIL; // cancel placement
+                     // PAIL: Remove this when MC-99075 fixed
+                     player.containerMenu.forceHeldSlot(hand);
