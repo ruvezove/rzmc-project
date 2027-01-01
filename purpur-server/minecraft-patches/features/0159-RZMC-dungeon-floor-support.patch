@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 03:47:55 +0500
+Subject: [PATCH] RZMC v1.20: Preserve natural dungeon floors above caves
+
+
+diff --git a/net/minecraft/world/level/levelgen/feature/MonsterRoomFeature.java b/net/minecraft/world/level/levelgen/feature/MonsterRoomFeature.java
+index c7f2cb0..bcc7381 100644
+--- a/net/minecraft/world/level/levelgen/feature/MonsterRoomFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/MonsterRoomFeature.java
+@@ -76,7 +76,10 @@ public record MonsterRoomFeature() implements Feature {
+                         BlockState wallState = level.getBlockState(wallBlock);
+                         if (dx == minX || dy == -1 || dz == minZ || dx == maxX || dy == 4 || dz == maxZ) {
+                             if (wallBlock.getY() >= level.getMinY() && !level.getBlockState(wallBlock.below()).isSolid()) {
+-                                level.setBlock(wallBlock, AIR, Block.UPDATE_CLIENTS);
++                                // The validated solid floor may be a thin natural cave ceiling.
++                                if (dy != -1) {
++                                    level.setBlock(wallBlock, AIR, Block.UPDATE_CLIENTS);
++                                }
+                             } else if (wallState.isSolid() && !wallState.is(Blocks.CHEST)) {
+                                 if (dy == -1 && random.nextInt(4) != 0) {
+                                     this.safeSetBlock(level, wallBlock, Blocks.MOSSY_COBBLESTONE.defaultBlockState(), replaceableTag);
