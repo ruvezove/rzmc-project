@@ -1,0 +1,390 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 20:10:53 +0500
+Subject: [PATCH] BugFix v0.90: Reconcile read-only chunk delivery and login
+ preparation
+
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+index 7d8e519..608a5c7 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+@@ -19,6 +19,7 @@ import ca.spottedleaf.moonrise.patches.chunk_system.util.ParallelSearchRadiusIte
+ import com.google.gson.JsonObject;
+ import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+ import it.unimi.dsi.fastutil.longs.LongArrayList;
++import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+ import it.unimi.dsi.fastutil.longs.LongComparator;
+ import it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue;
+ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+@@ -407,6 +408,7 @@ public final class RegionizedPlayerChunkLoader {
+             );
+         };
+         private final LongHeapPriorityQueue sendQueue = new LongHeapPriorityQueue(this.queueComparator);
++        private final LongArrayFIFOQueue rzmcWaitingSends = new LongArrayFIFOQueue();
+         private final LongHeapPriorityQueue tickingQueue = new LongHeapPriorityQueue(this.queueComparator);
+         private final LongHeapPriorityQueue generatingQueue = new LongHeapPriorityQueue(this.queueComparator);
+         private final LongHeapPriorityQueue genQueue = new LongHeapPriorityQueue(this.queueComparator);
+@@ -661,11 +663,20 @@ public final class RegionizedPlayerChunkLoader {
+             return true;
+         }
+ 
++        private boolean rzmcCanSendLoadedChunk(int x, int z, LevelChunk chunk, boolean readOnly) {
++            if (chunk == null || !TickThread.isTickThreadFor(this.world, x, z)) return false;
++            if (this.areNeighboursGenerated(x, z, 1)) return true;
++            return readOnly && (((ChunkSystemLevelChunk)chunk).moonrise$isPostProcessingDone()
++                || chunk.rzmcCanPostProcessWithoutNeighbours());
++        }
++
+         void updateQueues(final long time) {
+             TickThread.ensureTickThread(this.player, "Cannot tick player chunk loader async");
+             if (this.removed) {
+                 throw new IllegalStateException("Ticking removed player chunk loader");
+             }
++            final boolean readOnly = !org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled;
++            final LongArrayList temporarilyWaiting = readOnly ? new LongArrayList() : null;
+             // update rate limits
+             final double loadRate = this.getMaxChunkLoadRate();
+             final double genRate = this.getMaxChunkGenRate();
+@@ -682,8 +693,9 @@ public final class RegionizedPlayerChunkLoader {
+                 final int pendingChunkZ = CoordinateUtils.getChunkZ(pendingLoadChunk);
+                 final ChunkAccess pending = ((ChunkSystemLevel)this.world).moonrise$getAnyChunkIfLoaded(pendingChunkX, pendingChunkZ);
+                 if (pending == null) {
+-                    // nothing to do here
+-                    break;
++                    if (!readOnly) break;
++                    temporarilyWaiting.add(this.loadingQueue.dequeueLong());
++                    continue;
+                 }
+                 // chunk has loaded, so we can take it out of the queue
+                 this.loadingQueue.dequeueLong();
+@@ -699,6 +711,11 @@ public final class RegionizedPlayerChunkLoader {
+                 } // else: don't want to generate, so just leave it loaded
+             }
+ 
++            if (readOnly) {
++                for (int i = 0; i < temporarilyWaiting.size(); i++) this.loadingQueue.enqueue(temporarilyWaiting.getLong(i));
++                temporarilyWaiting.clear();
++            }
++
+             // try to push more chunk loads
+             final long maxLoads = Math.max(0L, Math.min(MAX_RATE, Math.min(this.loadQueue.size(), this.getMaxChunkLoads())));
+             final int maxLoadsThisTick = (int)this.chunkLoadTicketLimiter.takeAllocation(maxLoads);
+@@ -752,8 +769,9 @@ public final class RegionizedPlayerChunkLoader {
+                 final int pendingChunkZ = CoordinateUtils.getChunkZ(pendingGenChunk);
+                 final LevelChunk pending = ((ChunkSystemLevel)this.world).moonrise$getFullChunkIfLoaded(pendingChunkX, pendingChunkZ);
+                 if (pending == null) {
+-                    // nothing to do here
+-                    break;
++                    if (!readOnly) break;
++                    temporarilyWaiting.add(this.generatingQueue.dequeueLong());
++                    continue;
+                 }
+ 
+                 // chunk has generated, so we can take it out of queue
+@@ -774,6 +792,11 @@ public final class RegionizedPlayerChunkLoader {
+                 }
+             }
+ 
++            if (readOnly) {
++                for (int i = 0; i < temporarilyWaiting.size(); i++) this.generatingQueue.enqueue(temporarilyWaiting.getLong(i));
++                temporarilyWaiting.clear();
++            }
++
+             // try to push more chunk generations
+             final long maxGens = Math.max(0L, Math.min(MAX_RATE, Math.min(this.genQueue.size(), this.getMaxChunkGenerates())));
+             final long maxGensThisTick = this.chunkGenerateTicketLimiter.takeAllocation(maxGens);
+@@ -821,7 +844,9 @@ public final class RegionizedPlayerChunkLoader {
+ 
+                 if (!this.areNeighboursGenerated(pendingChunkX, pendingChunkZ,
+                     ChunkHolderManager.FULL_LOADED_TICKET_LEVEL - ChunkHolderManager.ENTITY_TICKING_TICKET_LEVEL)) {
+-                    break;
++                    if (!readOnly) break;
++                    temporarilyWaiting.add(this.tickingQueue.dequeueLong());
++                    continue;
+                 }
+ 
+                 // only gets here if all neighbours were marked as generated or ticking themselves
+@@ -840,19 +865,34 @@ public final class RegionizedPlayerChunkLoader {
+                 }
+             }
+ 
++            if (readOnly) {
++                for (int i = 0; i < temporarilyWaiting.size(); i++) this.tickingQueue.enqueue(temporarilyWaiting.getLong(i));
++                // Recheck the waiting chunks in round-robin order.
++                int rechecks = Math.min(128, this.rzmcWaitingSends.size());
++                for (int i = 0; i < rechecks; i++) {
++                    long key = this.rzmcWaitingSends.dequeueLong();
++                    int x = CoordinateUtils.getChunkX(key), z = CoordinateUtils.getChunkZ(key);
++                    if (!this.wantChunkSent(x, z) || this.sentChunks.contains(key)) continue;
++                    LevelChunk loaded = ((ChunkSystemLevel)this.world).moonrise$getFullChunkIfLoaded(x, z);
++                    if (this.rzmcCanSendLoadedChunk(x, z, loaded, true)) this.sendQueue.enqueue(key);
++                    else this.rzmcWaitingSends.enqueue(key);
++                }
++            }
++
+             // try to pull sending chunks
+             final long maxSends = Math.max(0L, Math.min(MAX_RATE, Math.min(this.sendQueue.size(), Integer.MAX_VALUE))); // note: no logic to track concurrent sends
+             final long maxSendsThisTick = this.chunkSendLimiter.takeAllocation(maxSends);
+             // we do not return sends that we took from the allocation back because we want to limit the max send rate, not target it
+-            for (long i = 0; i < maxSendsThisTick; ++i) {
++            final long scanLimit = readOnly ? Math.min(this.sendQueue.size(), maxSendsThisTick + 256) : maxSendsThisTick;
++            for (long i = 0, scanned = 0; i < maxSendsThisTick && scanned < scanLimit && !this.sendQueue.isEmpty(); ++scanned) {
+                 final long pendingSend = this.sendQueue.firstLong();
+                 final int pendingSendX = CoordinateUtils.getChunkX(pendingSend);
+                 final int pendingSendZ = CoordinateUtils.getChunkZ(pendingSend);
+                 final LevelChunk chunk = ((ChunkSystemLevel)this.world).moonrise$getFullChunkIfLoaded(pendingSendX, pendingSendZ);
+-                if (!this.areNeighboursGenerated(pendingSendX, pendingSendZ, 1) || !TickThread.isTickThreadFor(this.world, pendingSendX, pendingSendZ)) {
+-                    // nothing to do
+-                    // the target chunk may not be owned by this region, but this should be resolved in the future
+-                    break;
++                if (!this.rzmcCanSendLoadedChunk(pendingSendX, pendingSendZ, chunk, readOnly)) {
++                    if (!readOnly) break;
++                    this.rzmcWaitingSends.enqueue(this.sendQueue.dequeueLong());
++                    continue;
+                 }
+                 if (!((ChunkSystemLevelChunk)chunk).moonrise$isPostProcessingDone()) {
+                     // not yet post-processed, need to do this so that tile entities can properly be sent to clients
+@@ -865,6 +905,7 @@ public final class RegionizedPlayerChunkLoader {
+                 this.sendQueue.dequeueLong();
+ 
+                 this.sendChunk(pendingSendX, pendingSendZ);
++                ++i;
+ 
+                 if (this.removed) {
+                     // sendChunk may invoke plugin logic
+@@ -990,6 +1031,7 @@ public final class RegionizedPlayerChunkLoader {
+             }
+ 
+             this.sendQueue.clear();
++            this.rzmcWaitingSends.clear();
+             this.tickingQueue.clear();
+             this.generatingQueue.clear();
+             this.genQueue.clear();
+@@ -1097,6 +1139,7 @@ public final class RegionizedPlayerChunkLoader {
+ 
+             // purge queues
+             this.sendQueue.clear();
++            this.rzmcWaitingSends.clear();
+             this.tickingQueue.clear();
+             this.generatingQueue.clear();
+             this.genQueue.clear();
+diff --git a/net/minecraft/server/level/PlayerSpawnFinder.java b/net/minecraft/server/level/PlayerSpawnFinder.java
+index f9778d1..9c7bff0 100644
+--- a/net/minecraft/server/level/PlayerSpawnFinder.java
++++ b/net/minecraft/server/level/PlayerSpawnFinder.java
+@@ -72,6 +72,10 @@ public class PlayerSpawnFinder {
+     }
+ 
+     private void scheduleNext() {
++        if (!org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled) {
++            this.finishedFuture.complete(Vec3.atBottomCenterOf(this.spawnSuggestion));
++            return;
++        }
+         int candidateIndex = this.nextCandidateIndex++;
+         if (candidateIndex < this.candidateCount) {
+             int value = (int)((this.offset + (long)this.coprime * candidateIndex) % this.candidateArea); // Paper - Sample respawn candidates from the whole square (MC-302446)
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index f6601bc..036cc32 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -107,7 +107,9 @@ public class PrepareSpawnTask implements ConfigurationTask {
+             final ServerLevel finalSpawnLevel = spawnLevel;
+             CompletableFuture<Vec3> spawnPosition = loadedPosition.position()
+                 .map(CompletableFuture::completedFuture)
+-                .orElseGet(() -> PlayerSpawnFinder.findSpawn(finalSpawnLevel, respawnData.pos()));
++                .orElseGet(() -> org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled
++                    ? PlayerSpawnFinder.findSpawn(finalSpawnLevel, respawnData.pos())
++                    : CompletableFuture.completedFuture(Vec3.atBottomCenterOf(respawnData.pos())));
+             // Paper end - move logic in Entity to here, to use bukkit supplied world UUID & reset to main world spawn if no valid world is found
+             Vec2 spawnAngle = loadedPosition.rotation().orElse(new Vec2(respawnData.yaw(), respawnData.pitch()));
+             this.state = new PrepareSpawnTask.Preparing(spawnLevel, spawnPosition, spawnAngle);
+@@ -164,6 +166,10 @@ public class PrepareSpawnTask implements ConfigurationTask {
+         private CompletableFuture<Vec3> spawnPosition; // Paper - remove final
+         private Vec2 spawnAngle; // Paper - remove final
+         private @Nullable CompletableFuture<?> chunkLoadFuture;
++        private @Nullable CompletableFuture<org.bukkit.Chunk> rzmcExistingSpawn;
++        private boolean rzmcSpawnSelectionReady;
++        private boolean rzmcRejected;
++        private int rzmcPrepareRadius = PREPARE_CHUNK_RADIUS;
+         private @Nullable CompletableFuture<org.bukkit.Location> eventFuture; // Paper
+         private final ChunkLoadCounter chunkLoadCounter = new ca.spottedleaf.moonrise.patches.chunk_system.MoonriseChunkLoadCounter(); // Paper - rewrite chunk system
+ 
+@@ -178,62 +184,78 @@ public class PrepareSpawnTask implements ConfigurationTask {
+         }
+ 
+         public PrepareSpawnTask.@Nullable Ready tick() {
+-            if (!this.spawnPosition.isDone()) {
++            if (this.rzmcRejected || !this.spawnPosition.isDone()) {
+                 return null;
+             }
+ 
+             Vec3 spawnPosition = this.spawnPosition.join();
+             if (this.chunkLoadFuture == null) {
+-                // Paper start - PlayerSpawnLocationEvent
+-                if (this.eventFuture == null && org.spigotmc.event.player.PlayerSpawnLocationEvent.getHandlerList().getRegisteredListeners().length != 0) {
+-                    ServerPlayer player;
+-                    if (PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents != null) {
+-                        player = PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents;
+-                    } else {
+-                        player = new ServerPlayer(
+-                            PrepareSpawnTask.this.server,
+-                            PrepareSpawnTask.this.server.overworld(),
+-                            PrepareSpawnTask.this.profile,
+-                            net.minecraft.server.level.ClientInformation.createDefault()
++                if (!this.rzmcSpawnSelectionReady) {
++                    // Paper start - PlayerSpawnLocationEvent
++                    if (this.eventFuture == null && org.spigotmc.event.player.PlayerSpawnLocationEvent.getHandlerList().getRegisteredListeners().length != 0) {
++                        ServerPlayer player;
++                        if (PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents != null) {
++                            player = PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents;
++                        } else {
++                            player = new ServerPlayer(
++                                PrepareSpawnTask.this.server,
++                                PrepareSpawnTask.this.server.overworld(),
++                                PrepareSpawnTask.this.profile,
++                                net.minecraft.server.level.ClientInformation.createDefault()
++                            );
++                            PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents = player;
++                        }
++                        org.spigotmc.event.player.PlayerSpawnLocationEvent ev = new org.spigotmc.event.player.PlayerSpawnLocationEvent(
++                            player.getBukkitEntity(),
++                            org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPosition, this.spawnLevel, this.spawnAngle.x, this.spawnAngle.y)
+                         );
+-                        PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents = player;
++                        ev.callEvent();
++                        spawnPosition = io.papermc.paper.util.MCUtil.toVec3(ev.getSpawnLocation());
++                        if (ev.getSpawnLocation().getWorld() != null) this.spawnLevel = ((org.bukkit.craftbukkit.CraftWorld) ev.getSpawnLocation().getWorld()).getHandle();
++                        this.spawnPosition = CompletableFuture.completedFuture(spawnPosition);
++                        this.spawnAngle = new Vec2(ev.getSpawnLocation().getYaw(), ev.getSpawnLocation().getPitch());
+                     }
+-                    org.spigotmc.event.player.PlayerSpawnLocationEvent ev = new org.spigotmc.event.player.PlayerSpawnLocationEvent(
+-                        player.getBukkitEntity(),
+-                        org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPosition, this.spawnLevel, this.spawnAngle.x, this.spawnAngle.y)
+-                    );
+-                    ev.callEvent();
+-                    spawnPosition = io.papermc.paper.util.MCUtil.toVec3(ev.getSpawnLocation());
+-                    if (ev.getSpawnLocation().getWorld() != null) this.spawnLevel = ((org.bukkit.craftbukkit.CraftWorld) ev.getSpawnLocation().getWorld()).getHandle();
+-                    this.spawnPosition = CompletableFuture.completedFuture(spawnPosition);
+-                    this.spawnAngle = new Vec2(ev.getSpawnLocation().getYaw(), ev.getSpawnLocation().getPitch());
+-                }
+ 
+-                if (this.eventFuture == null && io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent.getHandlerList().getRegisteredListeners().length != 0) {
+-                    final Vec3 spawnPositionFinal = spawnPosition;
+-                    this.eventFuture = CompletableFuture.supplyAsync(() -> {
+-                        io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent ev = new io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent(
+-                            PrepareSpawnTask.this.listener.paperConnection,
+-                            org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPositionFinal, this.spawnLevel, this.spawnAngle.x, this.spawnAngle.y),
+-                            PrepareSpawnTask.this.newPlayer
+-                        );
+-                        ev.callEvent();
+-                        return ev.getSpawnLocation();
+-                    }, io.papermc.paper.connection.PaperConfigurationTask.CONFIGURATION_POOL);
++                    if (this.eventFuture == null && io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent.getHandlerList().getRegisteredListeners().length != 0) {
++                        final Vec3 spawnPositionFinal = spawnPosition;
++                        this.eventFuture = CompletableFuture.supplyAsync(() -> {
++                            io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent ev = new io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent(
++                                PrepareSpawnTask.this.listener.paperConnection,
++                                org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPositionFinal, this.spawnLevel, this.spawnAngle.x, this.spawnAngle.y),
++                                PrepareSpawnTask.this.newPlayer
++                            );
++                            ev.callEvent();
++                            return ev.getSpawnLocation();
++                        }, io.papermc.paper.connection.PaperConfigurationTask.CONFIGURATION_POOL);
++                    }
++                    if (this.eventFuture != null) {
++                        if (!this.eventFuture.isDone()) {
++                            return null;
++                        }
++                        org.bukkit.Location location = this.eventFuture.join();
++                        spawnPosition = io.papermc.paper.util.MCUtil.toVec3(location);
++                        this.spawnLevel = ((org.bukkit.craftbukkit.CraftWorld) location.getWorld()).getHandle();
++                        this.spawnPosition = CompletableFuture.completedFuture(spawnPosition);
++                        this.spawnAngle = new Vec2(location.getYaw(), location.getPitch());
++                    }
++                    // Paper end - PlayerSpawnLocationEvent
++                    this.rzmcSpawnSelectionReady = true;
+                 }
+-                if (this.eventFuture != null) {
+-                    if (!this.eventFuture.isDone()) {
++                ChunkPos spawnChunk = ChunkPos.containing(BlockPos.containing(spawnPosition));
++                if (!org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled) {
++                    this.rzmcPrepareRadius = 0;
++                    if (this.rzmcExistingSpawn == null) {
++                        this.rzmcExistingSpawn = this.spawnLevel.getWorld().getChunkAtAsync(spawnChunk.x(), spawnChunk.z(), false);
++                    }
++                    if (!this.rzmcExistingSpawn.isDone()) return null;
++                    if (this.rzmcExistingSpawn.join() == null) {
++                        this.rzmcRejected = true;
++                        PrepareSpawnTask.this.listener.disconnect(net.minecraft.network.chat.Component.literal("Точка входа ещё не сгенерирована. Генерация чанков отключена."));
+                         return null;
+                     }
+-                    org.bukkit.Location location = this.eventFuture.join();
+-                    spawnPosition = io.papermc.paper.util.MCUtil.toVec3(location);
+-                    this.spawnLevel = ((org.bukkit.craftbukkit.CraftWorld) location.getWorld()).getHandle();
+-                    this.spawnPosition = CompletableFuture.completedFuture(spawnPosition);
+-                    this.spawnAngle = new Vec2(location.getYaw(), location.getPitch());
+                 }
+-                // Paper end - PlayerSpawnLocationEvent
+-                ChunkPos spawnChunk = ChunkPos.containing(BlockPos.containing(spawnPosition));
+-                this.chunkLoadFuture = ((ca.spottedleaf.moonrise.patches.chunk_system.MoonriseChunkLoadCounter)this.chunkLoadCounter).trackLoadWithRadius(this.spawnLevel, spawnChunk, 3, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, ca.spottedleaf.concurrentutil.util.Priority.HIGH, () -> { Preparing.this.spawnLevel.getChunkSource().addTicketWithRadius(TicketType.PLAYER_SPAWN, spawnChunk, 3); }); // Paper - rewrite chunk system
++                final int radius = this.rzmcPrepareRadius;
++                this.chunkLoadFuture = ((ca.spottedleaf.moonrise.patches.chunk_system.MoonriseChunkLoadCounter)this.chunkLoadCounter).trackLoadWithRadius(this.spawnLevel, spawnChunk, radius, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, ca.spottedleaf.concurrentutil.util.Priority.HIGH, () -> { Preparing.this.spawnLevel.getChunkSource().addTicketWithRadius(TicketType.PLAYER_SPAWN, spawnChunk, radius); }); // Paper - rewrite chunk system
+                 PrepareSpawnTask.this.loadListener.start(LevelLoadListener.Stage.LOAD_PLAYER_CHUNKS, this.chunkLoadCounter.totalChunks());
+                 PrepareSpawnTask.this.loadListener.updateFocus(this.spawnLevel.dimension(), spawnChunk);
+             }
+@@ -245,7 +267,8 @@ public class PrepareSpawnTask implements ConfigurationTask {
+             }
+ 
+             PrepareSpawnTask.this.loadListener.finish(LevelLoadListener.Stage.LOAD_PLAYER_CHUNKS);
+-            return PrepareSpawnTask.this.new Ready(this.spawnLevel, spawnPosition, this.spawnAngle);
++            this.chunkLoadFuture.join();
++            return PrepareSpawnTask.this.new Ready(this.spawnLevel, spawnPosition, this.spawnAngle, this.rzmcPrepareRadius);
+         }
+     }
+ 
+@@ -254,19 +277,22 @@ public class PrepareSpawnTask implements ConfigurationTask {
+         private final Vec3 spawnPosition;
+         private final Vec2 spawnAngle;
+ 
+-        private Ready(final ServerLevel spawnLevel, final Vec3 spawnPosition, final Vec2 spawnAngle) {
++        private final int prepareRadius;
++
++        private Ready(final ServerLevel spawnLevel, final Vec3 spawnPosition, final Vec2 spawnAngle, final int prepareRadius) {
+             this.spawnLevel = spawnLevel;
+             this.spawnPosition = spawnPosition;
+             this.spawnAngle = spawnAngle;
++            this.prepareRadius = prepareRadius;
+         }
+ 
+         public void keepAlive() {
+-            this.spawnLevel.getChunkSource().addTicketWithRadius(TicketType.PLAYER_SPAWN, ChunkPos.containing(BlockPos.containing(this.spawnPosition)), 3);
++            this.spawnLevel.getChunkSource().addTicketWithRadius(TicketType.PLAYER_SPAWN, ChunkPos.containing(BlockPos.containing(this.spawnPosition)), org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled ? this.prepareRadius : 0);
+         }
+ 
+         public ServerPlayer spawn(final Connection connection, final CommonListenerCookie cookie) {
+             ChunkPos spawnChunk = ChunkPos.containing(BlockPos.containing(this.spawnPosition));
+-            this.spawnLevel.waitForEntities(spawnChunk, 3);
++            this.spawnLevel.waitForEntities(spawnChunk, org.purpurmc.purpur.RzmcConfig.rzmcWorldGenEnabled ? this.prepareRadius : 0);
+             // Paper start - configuration api - possibly use legacy saved server player instance
+             ServerPlayer player;
+             if (connection.savedPlayerForLegacyEvents != null) {
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 76dae65..3fb639c 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -761,6 +761,14 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+         return this.blockEntities;
+     }
+ 
++    public boolean rzmcCanPostProcessWithoutNeighbours() {
++        if (!this.pendingBlockEntities.isEmpty() || !this.upgradeData.isEmpty()) return false;
++        for (ShortList offsets : this.postProcessing) {
++            if (offsets != null && !offsets.isEmpty()) return false;
++        }
++        return true;
++    }
++
+     public void postProcessGeneration(final ServerLevel level) {
+         ChunkPos chunkPos = this.getPos();
+ 
