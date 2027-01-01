@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:45:51 +0500
+Subject: [PATCH] RZMC v0.03: Preserve world data saving during startup failure
+
+Backport reference: https://github.com/PaperMC/Paper/pull/14598
+
+diff --git a/net/minecraft/world/level/storage/PrimaryLevelData.java b/net/minecraft/world/level/storage/PrimaryLevelData.java
+index 5e59c15..2eeba80 100644
+--- a/net/minecraft/world/level/storage/PrimaryLevelData.java
++++ b/net/minecraft/world/level/storage/PrimaryLevelData.java
+@@ -160,7 +160,11 @@ public class PrimaryLevelData implements ServerLevelData, WorldData {
+         }
+ 
+         tag.store(WorldDataConfiguration.MAP_CODEC, this.settings.dataConfiguration());
+-        tag.putString("Bukkit.Version", org.bukkit.Bukkit.getName() + "/" + org.bukkit.Bukkit.getVersion() + "/" + org.bukkit.Bukkit.getBukkitVersion()); // CraftBukkit
++        // RZMC - Bukkit may not be initialized when saving during an early startup failure.
++        final org.bukkit.Server bukkitServer = org.bukkit.Bukkit.getServer();
++        if (bukkitServer != null) {
++            tag.putString("Bukkit.Version", bukkitServer.getName() + "/" + bukkitServer.getVersion() + "/" + bukkitServer.getBukkitVersion());
++        }
+     }
+ 
+     public static void writeLastPlayed(final CompoundTag tag) {
