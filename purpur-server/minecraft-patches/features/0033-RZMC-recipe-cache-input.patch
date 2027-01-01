@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:53:26 +0500
+Subject: [PATCH] RZMC v0.12: Restrict recipe cache to unchanged input
+
+Backport reference: https://github.com/PaperMC/Paper/pull/14597 (adapted)
+
+diff --git a/net/minecraft/world/item/crafting/RecipeManager.java b/net/minecraft/world/item/crafting/RecipeManager.java
+index d9ac0c8..b6767df 100644
+--- a/net/minecraft/world/item/crafting/RecipeManager.java
++++ b/net/minecraft/world/item/crafting/RecipeManager.java
+@@ -205,16 +205,42 @@ public class RecipeManager implements RecipeAccess {
+     public static <I extends RecipeInput, T extends Recipe<I>> RecipeManager.CachedCheck<I, T> createCheck(final RecipeType<T> type) {
+         return new RecipeManager.CachedCheck<I, T>() {
+             private @Nullable ResourceKey<Recipe<?>> lastRecipe;
++            private @Nullable net.minecraft.world.item.ItemStack[] lastInput;
++
++            private boolean sameInput(final I input) {
++                if (this.lastInput == null || this.lastInput.length != input.size()) {
++                    return false;
++                }
++                for (int slot = 0; slot < input.size(); slot++) {
++                    if (!net.minecraft.world.item.ItemStack.matches(this.lastInput[slot], input.getItem(slot))) {
++                        return false;
++                    }
++                }
++                return true;
++            }
+ 
+             @Override
+             public Optional<RecipeHolder<T>> getRecipeFor(final I input, final ServerLevel level) {
+                 RecipeManager recipeManager = level.recipeAccess();
+-                Optional<RecipeHolder<T>> result = recipeManager.getRecipeFor(type, input, level, this.lastRecipe);
++                // RZMC - Only cache known input shapes and snapshot mutable item stacks.
++                final boolean cacheable = input instanceof SingleRecipeInput || input instanceof BrewingInput;
++                final boolean same = cacheable && this.sameInput(input);
++                Optional<RecipeHolder<T>> result = recipeManager.getRecipeFor(type, input, level, same ? this.lastRecipe : null);
+                 if (result.isPresent()) {
+                     RecipeHolder<T> unpackedResult = result.get();
+                     this.lastRecipe = unpackedResult.id();
++                    if (cacheable && !same) {
++                        this.lastInput = new net.minecraft.world.item.ItemStack[input.size()];
++                        for (int slot = 0; slot < input.size(); slot++) {
++                            this.lastInput[slot] = input.getItem(slot).copy();
++                        }
++                    } else if (!cacheable) {
++                        this.lastInput = null;
++                    }
+                     return Optional.of(unpackedResult);
+                 } else {
++                    this.lastRecipe = null;
++                    this.lastInput = null;
+                     return Optional.empty();
+                 }
+             }
