@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 17:24:14 +0500
+Subject: [PATCH] RZMC v0.88: Restore native FastUse cadence
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 8387d4b..adaaf58 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -41,6 +41,8 @@ public class ServerPlayerGameMode {
+     private static final Logger LOGGER = LogUtils.getLogger();
+     protected ServerLevel level;
+     protected final ServerPlayer player;
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcInstantUseCadence =
++        new org.purpurmc.purpur.network.NativeUseCadence();
+     private GameType gameModeForPlayer = GameType.DEFAULT_MODE;
+     private @Nullable GameType previousGameModeForPlayer;
+     private boolean isDestroyingBlock;
+@@ -483,7 +485,34 @@ public class ServerPlayerGameMode {
+         int oldCount = itemStack.getCount();
+         int oldDamage = itemStack.getDamageValue();
+         final ItemStack stackBeforeUse = itemStack.copy(); // Paper - Store stack before use for interact prediction check
+-        InteractionResult result = itemStack.use(level, player, hand);
++        // RZMC - preserve native item cooldowns and time-consuming item use.
++        final boolean rzmcInstant = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse
++            && !itemStack.has(net.minecraft.core.component.DataComponents.USE_COOLDOWN)
++            && itemStack.getUseDuration(player) <= 0;
++        final Integer rzmcOverride = rzmcInstant
++            ? org.purpurmc.purpur.PurpurConfig.rzmcProjectileCooldownOverrides.get(
++                net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(itemStack.getItem()).toString())
++            : null;
++        final int rzmcDelay = rzmcInstant
++            ? (rzmcOverride == null ? org.purpurmc.purpur.PurpurConfig.rzmcInstantUseDelayTicks : rzmcOverride)
++            : 0;
++        final boolean rzmcReserved = rzmcDelay > 0;
++        if (rzmcReserved && !this.rzmcInstantUseCadence.begin(this.level.getServer().getTickCount(), rzmcDelay)) {
++            player.containerMenu.forceHeldSlot(hand);
++            return InteractionResult.FAIL;
++        }
++        InteractionResult result;
++        boolean rzmcAccepted = false;
++        try {
++            result = itemStack.use(level, player, hand);
++            rzmcAccepted = result.consumesAction();
++            if (rzmcReserved && rzmcAccepted && rzmcOverride != null
++                && !player.getCooldowns().isOnCooldown(stackBeforeUse)) {
++                player.getCooldowns().addCooldown(stackBeforeUse, rzmcDelay);
++            }
++        } finally {
++            if (rzmcReserved) this.rzmcInstantUseCadence.complete(rzmcAccepted);
++        }
+         ItemStack resultStack;
+         if (result instanceof InteractionResult.Success success) {
+             resultStack = Objects.requireNonNullElse(success.heldItemTransformedTo(), player.getItemInHand(hand));

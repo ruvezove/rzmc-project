@@ -137,6 +137,24 @@ public class PurpurConfig {
         rzmcNativeBadPackets = getBoolean("settings.security.native-bad-packets", true);
     }
 
+    public static boolean rzmcNativeFastUse = true;
+    public static int rzmcInstantUseDelayTicks = 4;
+    public static Map<String, Integer> rzmcProjectileCooldownOverrides = Map.of();
+    private static void rzmcNativeUseCadenceSettings() {
+        rzmcNativeFastUse = getBoolean("settings.security.native-fast-use", true);
+        rzmcInstantUseDelayTicks = Math.clamp(getInt("settings.security.instant-use-delay-ticks", 4), 1, 1200);
+        final String path = "settings.security.projectile-cooldowns";
+        if (!config.contains(path, true)) config.createSection(path);
+        Map<String, Integer> overrides = new HashMap<>();
+        ConfigurationSection section = config.getConfigurationSection(path);
+        if (section != null) {
+            section.getValues(false).forEach((key, value) -> {
+                if (value instanceof Integer ticks && ticks >= 0 && ticks <= 1200) overrides.put(key, ticks);
+            });
+        }
+        rzmcProjectileCooldownOverrides = Map.copyOf(overrides);
+    }
+
     private static boolean getBoolean(String path, boolean def) {
         config.addDefault(path, def);
         return config.getBoolean(path, config.getBoolean(path));
