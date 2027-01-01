@@ -1,0 +1,316 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:10:20 +0500
+Subject: [PATCH] RZMC v0.29: Migrate console to Pearl 0.0.2
+
+Backport: Paper #14579 and #14583; retain Purpur GUI and per-session text logs.
+
+diff --git a/src/log4jPlugins/java/io/papermc/paper/console/StripANSIConverter.java b/src/log4jPlugins/java/io/papermc/paper/console/StripANSIConverter.java
+deleted file mode 100644
+index 91547f6e6..000000000
+--- a/src/log4jPlugins/java/io/papermc/paper/console/StripANSIConverter.java
++++ /dev/null
+@@ -1,51 +0,0 @@
+-package io.papermc.paper.console;
+-
+-import org.apache.logging.log4j.core.LogEvent;
+-import org.apache.logging.log4j.core.config.Configuration;
+-import org.apache.logging.log4j.core.config.plugins.Plugin;
+-import org.apache.logging.log4j.core.layout.PatternLayout;
+-import org.apache.logging.log4j.core.pattern.ConverterKeys;
+-import org.apache.logging.log4j.core.pattern.LogEventPatternConverter;
+-import org.apache.logging.log4j.core.pattern.PatternConverter;
+-import org.apache.logging.log4j.core.pattern.PatternFormatter;
+-import org.apache.logging.log4j.core.pattern.PatternParser;
+-
+-import java.util.List;
+-import java.util.regex.Pattern;
+-
+-@Plugin(name = "stripAnsi", category = PatternConverter.CATEGORY)
+-@ConverterKeys({"stripAnsi"})
+-public final class StripANSIConverter extends LogEventPatternConverter {
+-    final private Pattern ANSI_PATTERN = Pattern.compile("\\e\\[[\\d;]*[^\\d;]");
+-
+-    private final List<PatternFormatter> formatters;
+-
+-    private StripANSIConverter(List<PatternFormatter> formatters) {
+-        super("stripAnsi", null);
+-        this.formatters = formatters;
+-    }
+-
+-    @Override
+-    public void format(LogEvent event, StringBuilder toAppendTo) {
+-        int start = toAppendTo.length();
+-        for (PatternFormatter formatter : formatters) {
+-            formatter.format(event, toAppendTo);
+-        }
+-        String content = toAppendTo.substring(start);
+-        content = ANSI_PATTERN.matcher(content).replaceAll("");
+-
+-        toAppendTo.setLength(start);
+-        toAppendTo.append(content);
+-    }
+-
+-    public static StripANSIConverter newInstance(Configuration config, String[] options) {
+-        if (options.length != 1) {
+-            LOGGER.error("Incorrect number of options on stripAnsi. Expected exactly 1, received " + options.length);
+-            return null;
+-        }
+-
+-        PatternParser parser = PatternLayout.createPatternParser(config);
+-        List<PatternFormatter> formatters = parser.parse(options[0]);
+-        return new StripANSIConverter(formatters);
+-    }
+-}
+diff --git a/src/main/java/com/destroystokyo/paper/console/PaperConsole.java b/src/main/java/com/destroystokyo/paper/console/PaperConsole.java
+index 6d1755ab8..22f78ad8c 100644
+--- a/src/main/java/com/destroystokyo/paper/console/PaperConsole.java
++++ b/src/main/java/com/destroystokyo/paper/console/PaperConsole.java
+@@ -1,6 +1,7 @@
+ package com.destroystokyo.paper.console;
+ 
+ import io.papermc.paper.configuration.GlobalConfiguration;
++import io.papermc.paper.console.BrigadierCommandHighlighter;
+ import io.papermc.paper.console.BrigadierCompletionMatcher;
+ import io.papermc.paper.console.BrigadierConsoleParser;
+ import io.papermc.paper.util.PaperCacheDir;
+@@ -9,51 +10,74 @@ import net.kyori.adventure.text.format.NamedTextColor;
+ import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
+ import net.minecraft.server.dedicated.DedicatedServer;
+ import net.minecraft.util.StringUtil;
+-import net.minecrell.terminalconsole.SimpleTerminalConsole;
++import io.papermc.pearl.console.ConsoleKeys;
++import io.papermc.pearl.console.ConsoleMode;
++import io.papermc.pearl.console.PearlConsole;
++import io.papermc.pearl.console.log4j.PearlConsoleAppender;
++import org.bukkit.craftbukkit.Main;
+ import org.bukkit.craftbukkit.command.ConsoleCommandCompleter;
+ import org.jline.reader.LineReader;
+ import org.jline.reader.LineReaderBuilder;
+ 
+-public final class PaperConsole extends SimpleTerminalConsole {
++public final class PaperConsole {
+ 
+     private static final ComponentLogger LOGGER = ComponentLogger.logger(PaperConsole.class);
+ 
+     private final DedicatedServer server;
++    private final PearlConsole console;
+ 
+     public PaperConsole(DedicatedServer server) {
+         this.server = server;
++        final PearlConsole.Builder builder = PearlConsole.builder()
++            .logger(LOGGER)
++            .commands(this::runCommand)
++            .terminal(terminal -> terminal
++                .reader(this::buildReader)
++                .onInterrupt(line -> {
++                    if (line.isEmpty()) {
++                        this.server.halt(false);
++                    }
++                })
++                .onEndOfFile(() -> this.server.halt(false)));
++        if (!Main.useJline) {
++            builder.mode(ConsoleMode.PLAIN);
++        }
++        this.console = builder.build();
++    }
++
++    public void start() {
++        PearlConsoleAppender.attach(this.console);
++        this.console.run();
++    }
++
++    public void stopping() {
++        this.console.stopping();
+     }
+ 
+-    @Override
+-    protected LineReader buildReader(LineReaderBuilder builder) {
++    private LineReader buildReader(LineReaderBuilder builder) {
+         builder
+                 .appName("Purpur") // Purpur - Rebrand
+                 .variable(LineReader.HISTORY_FILE, PaperCacheDir.moveFromServerRootAndGet(".console_history", "console_history"))
+                 .completer(new ConsoleCommandCompleter(this.server))
+                 .option(LineReader.Option.COMPLETE_IN_WORD, true)
+                 .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true); // Pass console commands exactly as typed.
+-        if (io.papermc.paper.configuration.GlobalConfiguration.get().console.enableBrigadierHighlighting) {
+-            builder.highlighter(new io.papermc.paper.console.BrigadierCommandHighlighter(this.server));
++        if (GlobalConfiguration.get().console.enableBrigadierHighlighting) {
++            builder.highlighter(new BrigadierCommandHighlighter(this.server));
+         }
+         if (GlobalConfiguration.get().console.enableBrigadierCompletions) {
+-            System.setProperty("org.jline.reader.support.parsedline", "true"); // to hide a warning message about the parser not supporting
+             builder.parser(new BrigadierConsoleParser(this.server));
+             builder.completionMatcher(new BrigadierCompletionMatcher());
+         }
+-        return super.buildReader(builder);
+-    }
+-
+-    @Override
+-    protected boolean isRunning() {
+-        return !this.server.isStopped() && this.server.isRunning();
++        final LineReader reader = builder.build();
++        ConsoleKeys.bindKeypad(reader);
++        return reader;
+     }
+ 
+-    @Override
+-    protected void runCommand(String command) {
++    private void runCommand(String command) {
+         // terminals interpret pressing [enter] and pasting a multi-line string differently,
+         // the latter makes the line reader read it as a single line - and we don't want that
+         // https://github.com/PaperMC/Paper/issues/13006
+-        command.lines()
++        command.trim().lines()
+             .filter(line -> !line.isEmpty())
+             .forEach(line -> {
+                 for (char character : line.toCharArray()) {
+@@ -73,9 +97,4 @@ public final class PaperConsole extends SimpleTerminalConsole {
+             });
+     }
+ 
+-    @Override
+-    protected void shutdown() {
+-        this.server.halt(false);
+-    }
+-
+ }
+diff --git a/src/main/java/io/papermc/paper/console/BrigadierConsoleParser.java b/src/main/java/io/papermc/paper/console/BrigadierConsoleParser.java
+index 8239a8ba5..2e55f75a2 100644
+--- a/src/main/java/io/papermc/paper/console/BrigadierConsoleParser.java
++++ b/src/main/java/io/papermc/paper/console/BrigadierConsoleParser.java
+@@ -10,6 +10,7 @@ import java.util.ArrayList;
+ import java.util.List;
+ import net.minecraft.commands.CommandSourceStack;
+ import net.minecraft.server.dedicated.DedicatedServer;
++import org.jline.reader.CompletingParsedLine;
+ import org.jline.reader.ParsedLine;
+ import org.jline.reader.Parser;
+ import org.jline.reader.SyntaxError;
+@@ -74,6 +75,20 @@ public class BrigadierConsoleParser implements Parser {
+         return new BrigadierParsedLine(words.get(wordIdx), inWordCursor, wordIdx, words, line, cursor);
+     }
+ 
+-    record BrigadierParsedLine(String word, int wordCursor, int wordIndex, List<String> words, String line, int cursor) implements ParsedLine {
++    record BrigadierParsedLine(String word, int wordCursor, int wordIndex, List<String> words, String line, int cursor) implements CompletingParsedLine {
++        @Override
++        public CharSequence escape(final CharSequence candidate, final boolean complete) {
++            return candidate;
++        }
++
++        @Override
++        public int rawWordCursor() {
++            return this.wordCursor;
++        }
++
++        @Override
++        public int rawWordLength() {
++            return this.word.length();
++        }
+     }
+ }
+diff --git a/src/main/java/io/papermc/paper/log/LoggerShutdown.java b/src/main/java/io/papermc/paper/log/LoggerShutdown.java
+index d8e7a43c8..ca8e7145c 100644
+--- a/src/main/java/io/papermc/paper/log/LoggerShutdown.java
++++ b/src/main/java/io/papermc/paper/log/LoggerShutdown.java
+@@ -1,23 +1,13 @@
+ package io.papermc.paper.log;
+ 
+-import org.apache.logging.log4j.LogManager;
+-import org.jline.utils.ShutdownHooks;
++import io.papermc.pearl.console.log4j.ConsoleShutdown;
+ 
+ public final class LoggerShutdown {
+     private LoggerShutdown() {
+     }
+ 
+     public static void shutdownLogging() {
+-        io.papermc.paper.log.CustomLogManager.forceReset(); // Reset loggers after shutdown
+-        LogManager.shutdown(); // Flushes the async appender
+-
+-        // Call JLine's shutdown hooks now that all pending logs have been flushed
+-        ShutdownHooks.runTasks();
+-
+-        try {
+-            // This may end up calling AbstractTerminal#close twice which doesn't have any guards for that, consider patching TCA if it becomes an issue
+-            net.minecrell.terminalconsole.TerminalConsoleAppender.close(); // Use TerminalConsoleAppender
+-        } catch (final Exception ignored) {
+-        }
++        CustomLogManager.forceReset();
++        ConsoleShutdown.shutdown();
+     }
+ }
+diff --git a/src/main/java/org/bukkit/craftbukkit/Main.java b/src/main/java/org/bukkit/craftbukkit/Main.java
+index ca1a3e1b4..e3245c59e 100644
+--- a/src/main/java/org/bukkit/craftbukkit/Main.java
++++ b/src/main/java/org/bukkit/craftbukkit/Main.java
+@@ -201,19 +201,18 @@ public class Main {
+ 
+             try {
+                 if (options.has("nojline")) {
+-                    System.setProperty(net.minecrell.terminalconsole.TerminalConsoleAppender.JLINE_OVERRIDE_PROPERTY, "false");
+                     useJline = false;
+                 }
+ 
+                 if (options.has("noconsole")) {
+                     Main.useConsole = false;
+                     useJline = false; // Paper
+-                    System.setProperty(net.minecrell.terminalconsole.TerminalConsoleAppender.JLINE_OVERRIDE_PROPERTY, "false"); // Paper
+                 }
+ 
+                 System.setProperty("library.jansi.version", "Paper"); // Paper - set meaningless jansi version to prevent git builds from crashing on Windows
+                 System.setProperty("jdk.console", "java.base"); // Paper - revert default console provider back to java.base so we can have our own jline
+ 
++                io.papermc.pearl.console.log4j.ConsoleShutdown.disableDefaultHooks();
+                 io.papermc.paper.PaperBootstrap.boot(options);
+             } catch (Throwable t) {
+                 t.printStackTrace();
+diff --git a/src/main/resources/log4j2.xml b/src/main/resources/log4j2.xml
+index cf772e451..56c2458c7 100644
+--- a/src/main/resources/log4j2.xml
++++ b/src/main/resources/log4j2.xml
+@@ -4,33 +4,33 @@
+         <Queue name="ServerGuiConsole">
+             <!-- Purpur start - copied from TerminalConsole -->
+             <PatternLayout>
+-                <LoggerNamePatternSelector defaultPattern="%highlightGUIError{[%d{HH:mm:ss} %level]: [%logger] %stripAnsi{%msg}%n%xEx{full}}">
++                <PearlLoggerNamePatternSelector defaultPattern="%highlightGUIError{[%d{HH:mm:ss} %level]: [%logger] %pearlStripAnsi{%msg}%n%xEx{full}}">
+                     <!-- Log root, Minecraft, Mojang and Bukkit loggers without prefix -->
+                     <!-- Disable prefix for various plugins that bypass the plugin logger -->
+                     <PatternMatch key=",net.minecraft.,Minecraft,com.mojang.,com.sk89q.,ru.tehkode.,Minecraft.AWE"
+-                                  pattern="%highlightGUIError{[%d{HH:mm:ss} %level]: %stripAnsi{%msg}%n%xEx{full}}" />
+-                </LoggerNamePatternSelector>
++                                  pattern="%highlightGUIError{[%d{HH:mm:ss} %level]: %pearlStripAnsi{%msg}%n%xEx{full}}" />
++                </PearlLoggerNamePatternSelector>
+             </PatternLayout>
+             <!-- Purpur end -->
+         </Queue>
+-        <TerminalConsole name="TerminalConsole">
++        <PearlConsole name="TerminalConsole">
+             <PatternLayout>
+-                <LoggerNamePatternSelector defaultPattern="%highlightError{[%d{HH:mm:ss} %level]: [%logger] %msg%n%xEx{full}}">
++                <PearlLoggerNamePatternSelector defaultPattern="%pearlHighlight{[%d{HH:mm:ss} %level]: [%logger] %msg%n%xEx{full}}">
+                     <!-- Log root, Minecraft, Mojang and Bukkit loggers without prefix -->
+                     <!-- Disable prefix for various plugins that bypass the plugin logger -->
+                     <PatternMatch key=",net.minecraft.,Minecraft,com.mojang.,com.sk89q.,ru.tehkode.,Minecraft.AWE"
+-                                  pattern="%highlightError{[%d{HH:mm:ss} %level]: %msg%n%xEx{full}}" />
+-                </LoggerNamePatternSelector>
++                                  pattern="%pearlHighlight{[%d{HH:mm:ss} %level]: %msg%n%xEx{full}}" />
++                </PearlLoggerNamePatternSelector>
+             </PatternLayout>
+-        </TerminalConsole>
++        </PearlConsole>
+         <RandomAccessFile name="File" fileName="logs/${date:dd_MM_yyyy-HH_mm_ss}.txt" append="true">
+             <PatternLayout>
+-                <LoggerNamePatternSelector defaultPattern="[%d{HH:mm:ss}] [%t/%level]: [%logger] %stripAnsi{%msg}%n%xEx{full}">
++                <PearlLoggerNamePatternSelector defaultPattern="[%d{HH:mm:ss}] [%t/%level]: [%logger] %pearlStripAnsi{%msg}%n%xEx{full}">
+                     <!-- Log root, Minecraft, Mojang and Bukkit loggers without prefix -->
+                     <!-- Disable prefix for various plugins that bypass the plugin logger -->
+                     <PatternMatch key=",net.minecraft.,Minecraft,com.mojang.,com.sk89q.,ru.tehkode.,Minecraft.AWE"
+-                                  pattern="[%d{HH:mm:ss}] [%t/%level]: %stripAnsi{%msg}%n%xEx{full}" />
+-                </LoggerNamePatternSelector>
++                                  pattern="[%d{HH:mm:ss}] [%t/%level]: %pearlStripAnsi{%msg}%n%xEx{full}" />
++                </PearlLoggerNamePatternSelector>
+             </PatternLayout>
+         </RandomAccessFile>
+         <Async name="Async">

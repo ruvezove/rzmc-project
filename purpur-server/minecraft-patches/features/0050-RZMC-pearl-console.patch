@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:10:20 +0500
+Subject: [PATCH] RZMC v0.29: Migrate console to Pearl 0.0.2
+
+Backport: Paper #14579 and #14583; retain Purpur GUI and per-session text logs.
+
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index 582d8d6..e451192 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -88,6 +88,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+     public ServerLinks serverLinks;
+     private final Map<String, String> codeOfConductTexts;
+     private final @Nullable ManagementServer jsonRpcServer;
++    private com.destroystokyo.paper.console.@Nullable PaperConsole paperConsole;
+ 
+     public DedicatedServer(
+         joptsimple.OptionSet options, net.minecraft.server.WorldLoader.DataLoadContext worldLoader, // CraftBukkit - Signature changed
+@@ -170,23 +171,8 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+         Thread consoleThread = new Thread("Server console handler") {
+             @Override
+             public void run() {
+-                if (!org.bukkit.craftbukkit.Main.useConsole) return; // CraftBukkit
+-                // Paper start - Use TerminalConsoleAppender
+-                if (DedicatedServer.this.gui == null || System.console() != null) // Purpur - GUI Improvements - has no GUI or has console (did not double-click)
+-                new com.destroystokyo.paper.console.PaperConsole(DedicatedServer.this).start();
+-                /*
+-                BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+-
+-                String line;
+-                try {
+-                    while (!DedicatedServer.this.isStopped() && DedicatedServer.this.isRunning() && (line = reader.readLine()) != null) {
+-                        DedicatedServer.this.handleConsoleInput(line, DedicatedServer.this.createCommandSourceStack());
+-                    }
+-                } catch (IOException e) {
+-                    DedicatedServer.LOGGER.error("Exception handling console input", e);
+-                }
+-                */
+-                // Paper end - Use TerminalConsoleAppender
++                final com.destroystokyo.paper.console.PaperConsole console = DedicatedServer.this.paperConsole;
++                if (console != null) console.start();
+             }
+         };
+         // CraftBukkit start - TODO: handle command-line logging arguments
+@@ -247,6 +233,9 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+         this.getPlayerList().loadAndSaveFiles(); // Must be after convertNames
+         // Paper end - fix converting txt to json file
+         org.spigotmc.WatchdogThread.doStart(org.spigotmc.SpigotConfig.timeoutTime, org.spigotmc.SpigotConfig.restartOnCrash); // Paper - start watchdog thread
++        if (org.bukkit.craftbukkit.Main.useConsole && (this.gui == null || System.console() != null)) {
++            this.paperConsole = new com.destroystokyo.paper.console.PaperConsole(this);
++        }
+         consoleThread.start(); // Paper - Enhance console tab completions for brigadier commands; start console thread after MinecraftServer.console & PaperConfig are initialized
+         io.papermc.paper.command.PaperCommands.registerCommands(this); // Paper - setup /paper command
+         this.server.spark.registerCommandBeforePlugins(this.server); // Paper - spark
+@@ -942,6 +931,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+ 
+     @Override
+     protected void stopServer() {
++        if (this.paperConsole != null) this.paperConsole.stopping();
+         this.notificationManager().serverShuttingDown();
+         super.stopServer();
+         //Util.shutdownExecutors(); // Paper - Improved watchdog support; moved into super
