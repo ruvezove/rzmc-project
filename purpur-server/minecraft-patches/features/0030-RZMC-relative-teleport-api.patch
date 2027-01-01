@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:51:02 +0500
+Subject: [PATCH] RZMC v0.09: Backport relative position teleport API
+
+Backport reference: https://github.com/PaperMC/Paper/pull/14420
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index c71ed81..3af874f 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1591,7 +1591,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (this.portalProcess != null && this.portalProcess.isSamePortal(((net.minecraft.world.level.block.EndGatewayBlock) net.minecraft.world.level.block.Blocks.END_GATEWAY)) && this.level().getBlockEntity(this.portalProcess.getEntryPosition()) instanceof net.minecraft.world.level.block.entity.TheEndGatewayBlockEntity theEndGatewayBlockEntity) {
+             tpEvent = new com.destroystokyo.paper.event.player.PlayerTeleportEndGatewayEvent(this.getBukkitEntity(), enter, exit.clone(), new org.bukkit.craftbukkit.block.CraftEndGateway(this.level().getWorld(), theEndGatewayBlockEntity, true));
+         } else {
+-            tpEvent = new org.bukkit.event.player.PlayerTeleportEvent(this.getBukkitEntity(), enter, exit.clone(), transition.cause());
++            tpEvent = new org.bukkit.event.player.PlayerTeleportEvent(this.getBukkitEntity(), enter, exit.clone(), transition.cause(), org.bukkit.craftbukkit.entity.CraftEntity.relativesToAPI(transition.relatives())); // Paper - Teleport API
+         }
+         // Paper end - gateway-specific teleport event
+         org.bukkit.Bukkit.getServer().getPluginManager().callEvent(tpEvent);
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 5e551fe..a830981 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2009,12 +2009,7 @@ public class ServerGamePacketListenerImpl
+         }
+ 
+         // Paper start - Teleport API
+-        final Set<io.papermc.paper.entity.TeleportFlag.Relative> relativeFlags = java.util.EnumSet.noneOf(io.papermc.paper.entity.TeleportFlag.Relative.class);
+-        for (final Relative relativeArgument : relatives) {
+-            final io.papermc.paper.entity.TeleportFlag.Relative flag = org.bukkit.craftbukkit.entity.CraftEntity.deltaRelativeToAPI(relativeArgument);
+-            if (flag != null) relativeFlags.add(flag);
+-        }
+-        PlayerTeleportEvent event = new PlayerTeleportEvent(player, from.clone(), to.clone(), cause, java.util.Set.copyOf(relativeFlags));
++        PlayerTeleportEvent event = new PlayerTeleportEvent(player, from.clone(), to.clone(), cause, org.bukkit.craftbukkit.entity.CraftEntity.relativesToAPI(relatives));
+         // Paper end - Teleport API
+         this.cserver.getPluginManager().callEvent(event);
+ 
