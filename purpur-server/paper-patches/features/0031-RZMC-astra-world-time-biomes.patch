@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:33:53 +0500
+Subject: [PATCH] RZMC v0.78: Correct biome coordinates and world time updates
+
+Port from the previous RZMC source tree; original patches: 0419-RZMC-Astra-W132.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index c7a3d4cf1..9eb03969a 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -812,9 +812,10 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+ 
+     @Override
+     public void setTime(long time) {
+-        long margin = (time - this.getFullTime()) % SharedConstants.TICKS_PER_GAME_DAY;
++        long currentTime = this.getFullTime();
++        long margin = (time - currentTime) % SharedConstants.TICKS_PER_GAME_DAY;
+         if (margin < 0) margin += SharedConstants.TICKS_PER_GAME_DAY;
+-        this.setFullTime(this.getFullTime() + margin);
++        this.setFullTime(currentTime + margin);
+     }
+ 
+     @Override

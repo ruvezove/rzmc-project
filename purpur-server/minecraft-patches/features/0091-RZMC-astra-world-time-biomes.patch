@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:33:53 +0500
+Subject: [PATCH] RZMC v0.78: Correct biome coordinates and world time updates
+
+Port from the previous RZMC source tree; original patches: 0416-RZMC-Astra-W215.patch, 0418-RZMC-Astra-W118.patch
+
+diff --git a/net/minecraft/world/level/biome/BiomeSource.java b/net/minecraft/world/level/biome/BiomeSource.java
+index 3c378e4..495d332 100644
+--- a/net/minecraft/world/level/biome/BiomeSource.java
++++ b/net/minecraft/world/level/biome/BiomeSource.java
+@@ -70,7 +70,7 @@ public abstract class BiomeSource {
+ 
+         BiomeResolver resolver = this.createCachingResolver(randomState);
+         int sampleRadius = Math.floorDiv(searchRadius, sampleResolutionHorizontal);
+-        int[] sampleYs = Mth.outFromOrigin(origin.getY(), level.getMinY() + 1, level.getMaxY() + 1, sampleResolutionVertical).toArray();
++        int[] sampleYs = Mth.outFromOrigin(origin.getY(), level.getMinY(), level.getMaxY(), sampleResolutionVertical).toArray();
+ 
+         for (BlockPos.MutableBlockPos sampleColumn : BlockPos.spiralAround(BlockPos.ZERO, sampleRadius, Direction.EAST, Direction.SOUTH)) {
+             int blockX = origin.getX() + sampleColumn.getX() * sampleResolutionHorizontal;
+diff --git a/net/minecraft/world/level/biome/FixedBiomeSource.java b/net/minecraft/world/level/biome/FixedBiomeSource.java
+index a8d1e3c..cffcfbb 100644
+--- a/net/minecraft/world/level/biome/FixedBiomeSource.java
++++ b/net/minecraft/world/level/biome/FixedBiomeSource.java
+@@ -73,7 +73,7 @@ public class FixedBiomeSource extends BiomeSource implements BiomeResolver {
+         final RandomState randomState,
+         final LevelReader level
+     ) {
+-        return allowed.test(this.biome) ? Pair.of(origin.atY(Mth.clamp(origin.getY(), level.getMinY() + 1, level.getMaxY() + 1)), this.biome) : null;
++        return allowed.test(this.biome) ? Pair.of(origin.atY(Mth.clamp(origin.getY(), level.getMinY(), level.getMaxY())), this.biome) : null;
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/level/saveddata/WeatherData.java b/net/minecraft/world/level/saveddata/WeatherData.java
+index 93adfc0..04ab8e0 100644
+--- a/net/minecraft/world/level/saveddata/WeatherData.java
++++ b/net/minecraft/world/level/saveddata/WeatherData.java
+@@ -41,8 +41,10 @@ public final class WeatherData extends SavedData {
+     }
+ 
+     public void setClearWeatherTime(final int clearWeatherTime) {
+-        this.clearWeatherTime = clearWeatherTime;
+-        this.setDirty();
++        if (this.clearWeatherTime != clearWeatherTime) {
++            this.clearWeatherTime = clearWeatherTime;
++            this.setDirty();
++        }
+     }
+ 
+     public boolean isThundering() {
+@@ -78,8 +80,10 @@ public final class WeatherData extends SavedData {
+     }
+ 
+     public void setThunderTime(final int thunderTime) {
+-        this.thunderTime = thunderTime;
+-        this.setDirty();
++        if (this.thunderTime != thunderTime) {
++            this.thunderTime = thunderTime;
++            this.setDirty();
++        }
+     }
+ 
+     public boolean isRaining() {
+@@ -116,8 +120,10 @@ public final class WeatherData extends SavedData {
+     }
+ 
+     public void setRainTime(final int rainTime) {
+-        this.rainTime = rainTime;
+-        this.setDirty();
++        if (this.rainTime != rainTime) {
++            this.rainTime = rainTime;
++            this.setDirty();
++        }
+     }
+ 
+     // Paper start - pass level for events
