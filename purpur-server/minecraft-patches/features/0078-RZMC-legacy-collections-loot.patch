@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:28:29 +0500
+Subject: [PATCH] RZMC v0.62: Optimize packed storage loot and collections
+
+Port from the previous RZMC source tree; original patches: 0258-RZMC-043-original-audit-230c.patch, 0259-RZMC-043-original-audit-050.patch, 0263-RZMC-043-original-audit-203e.patch
+
+diff --git a/net/minecraft/util/ArrayListDeque.java b/net/minecraft/util/ArrayListDeque.java
+index c34f5bf..4c028ca 100644
+--- a/net/minecraft/util/ArrayListDeque.java
++++ b/net/minecraft/util/ArrayListDeque.java
+@@ -38,7 +38,8 @@ public class ArrayListDeque<T> extends AbstractList<T> implements ListAndDeque<T
+     }
+ 
+     private int getIndex(final int index) {
+-        return (index + this.head) % this.contents.length;
++        int tailLength = this.contents.length - this.head;
++        return index < tailLength ? this.head + index : index - tailLength;
+     }
+ 
+     @Override
+@@ -116,7 +117,7 @@ public class ArrayListDeque<T> extends AbstractList<T> implements ListAndDeque<T
+         T value = this.getInner(innerIndex);
+         if (index == 0) {
+             this.contents[innerIndex] = null;
+-            this.head++;
++            this.head = this.head == this.contents.length - 1 ? 0 : this.head + 1;
+         } else if (index == this.size - 1) {
+             this.contents[innerIndex] = null;
+         } else {
+diff --git a/net/minecraft/util/SimpleBitStorage.java b/net/minecraft/util/SimpleBitStorage.java
+index bc48900..a4d0243 100644
+--- a/net/minecraft/util/SimpleBitStorage.java
++++ b/net/minecraft/util/SimpleBitStorage.java
+@@ -368,16 +368,14 @@ public class SimpleBitStorage implements BitStorage {
+ 
+     @Override
+     public void getAll(final IntConsumer output) {
+-        int count = 0;
+-
++        int remaining = this.size;
+         for (long cellValue : this.data) {
+-            for (int value = 0; value < this.valuesPerLong; value++) {
++            int length = Math.min(remaining, this.valuesPerLong);
++            for (int value = 0; value < length; value++) {
+                 output.accept((int)(cellValue & this.mask));
+                 cellValue >>= this.bits;
+-                if (++count >= this.size) {
+-                    return;
+-                }
+             }
++            remaining -= length;
+         }
+     }
+ 
+diff --git a/net/minecraft/world/level/storage/loot/LootTable.java b/net/minecraft/world/level/storage/loot/LootTable.java
+index d02699b..486335e 100644
+--- a/net/minecraft/world/level/storage/loot/LootTable.java
++++ b/net/minecraft/world/level/storage/loot/LootTable.java
+@@ -7,7 +7,6 @@ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
+ import it.unimi.dsi.fastutil.ints.IntArrayList;
+ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+-import java.util.Iterator;
+ import java.util.List;
+ import java.util.Optional;
+ import java.util.function.Consumer;
+@@ -181,17 +180,25 @@ public class LootTable implements Validatable {
+ 
+     private void shuffleAndSplitItems(final ObjectArrayList<ItemStack> result, final int availableSlots, final RandomSource random) {
+         List<ItemStack> splittableItems = Lists.newArrayList();
+-        Iterator<ItemStack> iterator = result.iterator();
+-
+-        while (iterator.hasNext()) {
+-            ItemStack itemStack = iterator.next();
++        int kept = 0;
++        int size = result.size();
++        for (int i = 0; i < size; i++) {
++            ItemStack itemStack = result.get(i);
+             if (itemStack.isEmpty()) {
+-                iterator.remove();
+-            } else if (itemStack.getCount() > 1) {
++                continue;
++            }
++            if (itemStack.getCount() > 1) {
+                 splittableItems.add(itemStack);
+-                iterator.remove();
++            } else {
++                if (kept != i) {
++                    result.set(kept, itemStack);
++                }
++                kept++;
+             }
+         }
++        if (kept != size) {
++            result.size(kept);
++        }
+ 
+         while (availableSlots - result.size() - splittableItems.size() > 0 && !splittableItems.isEmpty()) {
+             ItemStack itemStack = splittableItems.remove(Mth.nextInt(random, 0, splittableItems.size() - 1));
