@@ -28,6 +28,7 @@ public final class RzmcConfig {
 
     public static boolean rzmcWorldGenEnabled = true;
     public static boolean rzmcChunkLoadingEnabled = true;
+    public static boolean rzmcProtectDimensionHeight = false;
     public static int rzmcWorldGenMaxChunks = 16384;
 
     private RzmcConfig() {}
@@ -52,6 +53,7 @@ public final class RzmcConfig {
             next.addDefault("settings.world-height.min-y", -64);
             next.addDefault("settings.world-height.height", 448);
             next.addDefault("settings.world-height.logical-height", 384);
+            next.addDefault("settings.world-height.protect-existing-profiles", false);
             next.addDefault("settings.worldgen.max-candidate-chunks", 16384);
             next.addDefault(BAD_PACKETS, true);
             next.addDefault(FAST_USE, true);
@@ -83,6 +85,7 @@ public final class RzmcConfig {
             rzmcNativeBadPackets = next.getBoolean(BAD_PACKETS, true);
             rzmcWorldGenEnabled = next.getBoolean("settings.worldgen.enabled", true);
             rzmcChunkLoadingEnabled = next.getBoolean("settings.worldgen.loading-enabled", true);
+            rzmcProtectDimensionHeight = next.getBoolean("settings.world-height.protect-existing-profiles", false);
             rzmcWorldGenMaxChunks = Math.clamp(next.getInt("settings.worldgen.max-candidate-chunks", 16384), 1, 65536);
         } catch (IOException | InvalidConfigurationException ex) {
             throw new IllegalStateException("Could not load or save RZMC configuration: " + file, ex);
