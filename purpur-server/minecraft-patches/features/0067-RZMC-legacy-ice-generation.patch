@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:24:22 +0500
+Subject: [PATCH] RZMC v0.50: Optimize blue ice and iceberg generation
+
+Port from the previous RZMC source tree; original patches: 0120-RZMC-051-audit-112.patch, 0121-RZMC-051-audit-040b.patch, 0126-RZMC-051-audit-041b.patch
+
+diff --git a/net/minecraft/world/level/levelgen/feature/BlueIceFeature.java b/net/minecraft/world/level/levelgen/feature/BlueIceFeature.java
+index 1d516c0..9598d42 100644
+--- a/net/minecraft/world/level/levelgen/feature/BlueIceFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/BlueIceFeature.java
+@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.state.BlockState;
+ import net.minecraft.world.level.chunk.ChunkGenerator;
+ 
+ public record BlueIceFeature() implements Feature {
++    private static final Direction[] DIRECTIONS = Direction.values();
+     public static final MapCodec<BlueIceFeature> CODEC = MapCodec.unit(BlueIceFeature::new);
+ 
+     @Override
+@@ -30,7 +31,7 @@ public record BlueIceFeature() implements Feature {
+ 
+         boolean foundPackedIce = false;
+ 
+-        for (Direction direction : Direction.values()) {
++        for (Direction direction : DIRECTIONS) {
+             if (direction != Direction.DOWN && level.getBlockState(origin.relative(direction)).is(Blocks.PACKED_ICE)) {
+                 foundPackedIce = true;
+                 break;
+@@ -54,7 +55,7 @@ public record BlueIceFeature() implements Feature {
+                 BlockPos placePos = origin.offset(random.nextInt(xzDiff) - random.nextInt(xzDiff), yOff, random.nextInt(xzDiff) - random.nextInt(xzDiff));
+                 BlockState placeState = level.getBlockState(placePos);
+                 if (placeState.isAir() || placeState.is(Blocks.WATER) || placeState.is(Blocks.PACKED_ICE) || placeState.is(Blocks.ICE)) {
+-                    for (Direction direction : Direction.values()) {
++                    for (Direction direction : DIRECTIONS) {
+                         BlockState relativeBlockState = level.getBlockState(placePos.relative(direction));
+                         if (relativeBlockState.is(Blocks.BLUE_ICE)) {
+                             level.setBlock(placePos, Blocks.BLUE_ICE.defaultBlockState(), Block.UPDATE_CLIENTS);
+diff --git a/net/minecraft/world/level/levelgen/feature/IcebergFeature.java b/net/minecraft/world/level/levelgen/feature/IcebergFeature.java
+index 6a9c86c..ed7ca20 100644
+--- a/net/minecraft/world/level/levelgen/feature/IcebergFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/IcebergFeature.java
+@@ -40,6 +40,8 @@ public record IcebergFeature(BlockState state) implements Feature {
+         int underWaterHeight = Math.min(overWaterHeight + random.nextInt(11), 18);
+         int width = Math.min(overWaterHeight + random.nextInt(7) - random.nextInt(5), 11);
+         int a = isEllipse ? shapeEllipseA : 11;
++        double shapeCos = isEllipse ? Math.cos(shapeAngle) : 0.0;
++        double shapeSin = isEllipse ? Math.sin(shapeAngle) : 0.0;
+ 
+         for (int xo = -a; xo < a; xo++) {
+             for (int zo = -a; zo < a; zo++) {
+@@ -49,7 +51,7 @@ public record IcebergFeature(BlockState state) implements Feature {
+                         : this.heightDependentRadiusRound(random, yOff, overWaterHeight, width);
+                     if (isEllipse || xo < radius) {
+                         this.generateIcebergBlock(
+-                            level, random, origin, overWaterHeight, xo, yOff, zo, radius, a, isEllipse, shapeEllipseC, shapeAngle, snowOnTop, mainBlockState
++                            level, random, origin, overWaterHeight, xo, yOff, zo, radius, a, isEllipse, shapeEllipseC, shapeCos, shapeSin, snowOnTop, mainBlockState
+                         );
+                     }
+                 }
+@@ -76,7 +78,8 @@ public record IcebergFeature(BlockState state) implements Feature {
+                             newA,
+                             isEllipse,
+                             shapeEllipseC,
+-                            shapeAngle,
++                            shapeCos,
++                            shapeSin,
+                             snowOnTop,
+                             mainBlockState
+                         );
+@@ -123,14 +126,16 @@ public record IcebergFeature(BlockState state) implements Feature {
+         BlockPos localOrigin = new BlockPos(randomSignX * xOff, 0, randomSignZ * zOff);
+         double angle = isEllipse ? shapeAngle + (Math.PI / 2) : random.nextDouble() * 2.0 * Math.PI;
+ 
++        double cos = Math.cos(angle);
++        double sin = Math.sin(angle);
+         for (int yOff = 0; yOff < height - 3; yOff++) {
+             int radius = this.heightDependentRadiusRound(random, yOff, height, width);
+-            this.carve(radius, yOff, globalOrigin, level, false, angle, localOrigin, shapeEllipseA, shapeEllipseC);
++            this.carve(radius, yOff, globalOrigin, level, false, cos, sin, localOrigin, shapeEllipseA, shapeEllipseC);
+         }
+ 
+         for (int yOff = -1; yOff > -height + random.nextInt(5); yOff--) {
+             int radius = this.heightDependentRadiusSteep(random, -yOff, height, width);
+-            this.carve(radius, yOff, globalOrigin, level, true, angle, localOrigin, shapeEllipseA, shapeEllipseC);
++            this.carve(radius, yOff, globalOrigin, level, true, cos, sin, localOrigin, shapeEllipseA, shapeEllipseC);
+         }
+     }
+ 
+@@ -140,7 +145,8 @@ public record IcebergFeature(BlockState state) implements Feature {
+         final BlockPos globalOrigin,
+         final LevelAccessor level,
+         final boolean underWater,
+-        final double angle,
++        final double cos,
++        final double sin,
+         final BlockPos localOrigin,
+         final int shapeEllipseA,
+         final int shapeEllipseC
+@@ -150,7 +156,7 @@ public record IcebergFeature(BlockState state) implements Feature {
+ 
+         for (int xo = -a; xo < a; xo++) {
+             for (int zo = -a; zo < a; zo++) {
+-                double signedDist = this.signedDistanceEllipse(xo, zo, localOrigin, a, c, angle);
++                double signedDist = this.signedDistanceEllipse(xo, zo, localOrigin, a, c, cos, sin);
+                 if (signedDist < 0.0) {
+                     BlockPos pos = globalOrigin.offset(xo, yOff, zo);
+                     BlockState state = level.getBlockState(pos);
+@@ -185,12 +191,13 @@ public record IcebergFeature(BlockState state) implements Feature {
+         final int a,
+         final boolean isEllipse,
+         final int shapeEllipseC,
+-        final double shapeAngle,
++        final double shapeCos,
++        final double shapeSin,
+         final boolean snowOnTop,
+         final BlockState mainBlockState
+     ) {
+         double signedDist = isEllipse
+-            ? this.signedDistanceEllipse(xo, zo, BlockPos.ZERO, a, this.getEllipseC(yOff, height, shapeEllipseC), shapeAngle)
++            ? this.signedDistanceEllipse(xo, zo, BlockPos.ZERO, a, this.getEllipseC(yOff, height, shapeEllipseC), shapeCos, shapeSin)
+             : this.signedDistanceCircle(xo, zo, BlockPos.ZERO, radius, random);
+         if (signedDist < 0.0) {
+             BlockPos pos = origin.offset(xo, yOff, zo);
+@@ -239,9 +246,9 @@ public record IcebergFeature(BlockState state) implements Feature {
+         return off + Math.pow(xo - origin.getX(), 2.0) + Math.pow(zo - origin.getZ(), 2.0) - Math.pow(radius, 2.0);
+     }
+ 
+-    private double signedDistanceEllipse(final int xo, final int zo, final BlockPos origin, final int a, final int c, final double angle) {
+-        return Math.pow(((xo - origin.getX()) * Math.cos(angle) - (zo - origin.getZ()) * Math.sin(angle)) / a, 2.0)
+-            + Math.pow(((xo - origin.getX()) * Math.sin(angle) + (zo - origin.getZ()) * Math.cos(angle)) / c, 2.0)
++    private double signedDistanceEllipse(final int xo, final int zo, final BlockPos origin, final int a, final int c, final double cos, final double sin) {
++        return Math.pow(((xo - origin.getX()) * cos - (zo - origin.getZ()) * sin) / a, 2.0)
++            + Math.pow(((xo - origin.getX()) * sin + (zo - origin.getZ()) * cos) / c, 2.0)
+             - 1.0;
+     }
+ 
+@@ -289,18 +296,22 @@ public record IcebergFeature(BlockState state) implements Feature {
+                             this.setBlock(level, pos, Blocks.AIR.defaultBlockState());
+                             this.setBlock(level, pos.above(), Blocks.AIR.defaultBlockState());
+                         } else if (isIcebergState(state)) {
+-                            BlockState[] sides = new BlockState[]{
+-                                level.getBlockState(pos.west()),
+-                                level.getBlockState(pos.east()),
+-                                level.getBlockState(pos.north()),
+-                                level.getBlockState(pos.south())
+-                            };
++                            BlockState west = level.getBlockState(pos.west());
++                            BlockState east = level.getBlockState(pos.east());
++                            BlockState north = level.getBlockState(pos.north());
++                            BlockState south = level.getBlockState(pos.south());
+                             int counter = 0;
+-
+-                            for (BlockState side : sides) {
+-                                if (!isIcebergState(side)) {
+-                                    counter++;
+-                                }
++                            if (!isIcebergState(west)) {
++                                counter++;
++                            }
++                            if (!isIcebergState(east)) {
++                                counter++;
++                            }
++                            if (!isIcebergState(north)) {
++                                counter++;
++                            }
++                            if (!isIcebergState(south)) {
++                                counter++;
+                             }
+ 
+                             if (counter >= 3) {
