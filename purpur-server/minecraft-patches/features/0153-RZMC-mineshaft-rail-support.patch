@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 02:40:36 +0500
+Subject: [PATCH] RZMC v1.14: Require supported mineshaft rails and chest
+ minecarts
+
+
+diff --git a/net/minecraft/world/level/levelgen/structure/structures/MineshaftPieces.java b/net/minecraft/world/level/levelgen/structure/structures/MineshaftPieces.java
+index a4dc64b..3a026f9 100644
+--- a/net/minecraft/world/level/levelgen/structure/structures/MineshaftPieces.java
++++ b/net/minecraft/world/level/levelgen/structure/structures/MineshaftPieces.java
+@@ -358,11 +358,15 @@ public class MineshaftPieces {
+             final ResourceKey<LootTable> lootTable
+         ) {
+             BlockPos pos = this.getWorldPos(x, y, z);
+-            if (chunkBB.isInside(pos) && level.getBlockState(pos).isAir() && !level.getBlockState(pos.below()).isAir()) {
++            if (chunkBB.isInside(pos) && level.getBlockState(pos).isAir() && Block.canSupportRigidBlock(level, pos.below())) {
+                 BlockState state = Blocks.RAIL
+                     .defaultBlockState()
+                     .setValue(RailBlock.SHAPE, random.nextBoolean() ? RailShape.NORTH_SOUTH : RailShape.EAST_WEST);
+                 this.placeBlock(level, state, x, y, z, chunkBB);
++                BlockState placedRail = level.getBlockState(pos);
++                if (!(placedRail.getBlock() instanceof net.minecraft.world.level.block.BaseRailBlock) || !placedRail.canSurvive(level, pos)) {
++                    return false;
++                }
+                 MinecartChest chest = EntityTypes.CHEST_MINECART.create(level.getLevel(), EntitySpawnReason.CHUNK_GENERATION);
+                 if (chest != null) {
+                     chest.setInitialPos(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+@@ -453,7 +457,8 @@ public class MineshaftPieces {
+ 
+                     for (int z = 0; z <= length; z++) {
+                         BlockState floor = this.getBlock(level, 1, -1, z, chunkBB);
+-                        if (!floor.isAir() && floor.isSolidRender()) {
++                        if (!floor.isAir() && floor.isSolidRender()
++                            && floor.isFaceSturdy(level, this.getWorldPos(1, -1, z), Direction.UP, net.minecraft.world.level.block.SupportType.RIGID)) {
+                             float probability = this.isInterior(level, 1, 0, z, chunkBB) ? 0.7F : 0.9F;
+                             this.maybeGenerateBlock(level, chunkBB, random, probability, 1, 0, z, state);
+                         }
