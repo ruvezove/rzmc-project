@@ -35,7 +35,7 @@ public class JColorTextPane extends JTextPane {
 
             StyleContext context = StyleContext.getDefaultStyleContext();
             AttributeSet attr = context.addAttribute(SimpleAttributeSet.EMPTY, StyleConstants.Foreground, guiColor.getColor());
-            attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Bold, component.isBold() || guiColor != DEFAULT_COLOR);
+            attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Bold, component.isBold());
             attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Italic, component.isItalic());
             attr = context.addAttribute(attr, StyleConstants.CharacterConstants.Underline, component.isUnderlined());
             attr = context.addAttribute(attr, StyleConstants.CharacterConstants.StrikeThrough, component.isStrikethrough());
