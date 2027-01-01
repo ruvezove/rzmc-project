@@ -21,6 +21,9 @@ public final class RzmcConfig {
     public static int rzmcInstantUseDelayTicks = 4;
     public static Map<String, Integer> rzmcProjectileCooldownOverrides = Map.of();
 
+    public static boolean rzmcWorldGenEnabled = true;
+    public static int rzmcWorldGenMaxChunks = 16384;
+
     private RzmcConfig() {}
 
     public static void init(File file, YamlConfiguration legacy) {
@@ -35,7 +38,9 @@ public final class RzmcConfig {
                     else next.set(path, value);
                 }
             }
-            next.options().header("RZMC anti-cheat configuration").copyDefaults(true);
+            next.options().header("RZMC configuration").copyDefaults(true);
+            next.addDefault("settings.worldgen.enabled", true);
+            next.addDefault("settings.worldgen.max-candidate-chunks", 16384);
             next.addDefault(BAD_PACKETS, true);
             next.addDefault(FAST_USE, true);
             next.addDefault(INSTANT_DELAY, 4);
@@ -56,6 +61,8 @@ public final class RzmcConfig {
             rzmcInstantUseDelayTicks = Math.clamp(next.getInt(INSTANT_DELAY, 4), 1, 1200);
             rzmcProjectileCooldownOverrides = Map.copyOf(overrides);
             rzmcNativeBadPackets = next.getBoolean(BAD_PACKETS, true);
+            rzmcWorldGenEnabled = next.getBoolean("settings.worldgen.enabled", true);
+            rzmcWorldGenMaxChunks = Math.clamp(next.getInt("settings.worldgen.max-candidate-chunks", 16384), 1, 65536);
         } catch (IOException | InvalidConfigurationException ex) {
             throw new IllegalStateException("Could not load or save RZMC configuration: " + file, ex);
         }

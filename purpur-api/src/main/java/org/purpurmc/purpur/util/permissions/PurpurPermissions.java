@@ -39,6 +39,7 @@ public final class PurpurPermissions {
         DefaultPermissions.registerPermission(PREFIX + "debug.f3n", "Allows the user to use F3+N keybind to swap gamemodes", PermissionDefault.FALSE, purpur);
 
         DefaultPermissions.registerPermission(PREFIX + "joinfullserver", "Allows the user to join a full server", PermissionDefault.OP, purpur);
+        DefaultPermissions.registerPermission("bukkit.command.worldgen", "Allows native world pre-generation administration", PermissionDefault.OP);
 
         DefaultPermissions.registerPermission(PREFIX + "bypassIdleKick", "Allows the user to bypass being kicked while idle", PermissionDefault.FALSE, purpur);
 
