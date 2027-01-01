@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:19:30 +0500
+Subject: [PATCH] RZMC v0.32: Optimize registry and state table allocation
+
+Port from the previous RZMC source tree; original patches: 0023-RZMC-registry.patch, 0035-RZMC-audit-075.patch
+
+diff --git a/net/minecraft/core/MappedRegistry.java b/net/minecraft/core/MappedRegistry.java
+index 6405c8c..33c2280 100644
+--- a/net/minecraft/core/MappedRegistry.java
++++ b/net/minecraft/core/MappedRegistry.java
+@@ -45,7 +45,7 @@ public class MappedRegistry<T> implements WritableRegistry<T> {
+     private boolean frozen;
+     private @Nullable Map<T, Holder.Reference<T>> unregisteredIntrusiveHolders;
+     // Paper start - support pre-filling in registry mod API
+-    private final Map<Identifier, T> temporaryUnfrozenMap = new HashMap<>();
++    private Map<Identifier, T> temporaryUnfrozenMap = new HashMap<>();
+ 
+     @Override
+     public Optional<T> getValueForCopying(final ResourceKey<T> resourceKey) {
+@@ -126,11 +126,11 @@ public class MappedRegistry<T> implements WritableRegistry<T> {
+             }
+ 
+             holder.bindKey(key);
++            this.byKey.put(key, holder);
+         } else {
+             holder = this.byKey.computeIfAbsent(key, k -> Holder.Reference.createStandAlone(this, (ResourceKey<T>)k));
+         }
+ 
+-        this.byKey.put(key, holder);
+         this.byLocation.put(key.identifier(), holder);
+         this.byValue.put(value, holder);
+         int newId = this.byId.size();
+@@ -301,7 +301,10 @@ public class MappedRegistry<T> implements WritableRegistry<T> {
+         }
+ 
+         this.frozen = true;
+-        this.temporaryUnfrozenMap.clear(); // Paper - support pre-filling in registry mod API
++        // Drop the staging table after freeze. Frozen reads use the registry directly.
++        if (!this.temporaryUnfrozenMap.isEmpty()) {
++            this.temporaryUnfrozenMap = new HashMap<>();
++        }
+         this.byValue.forEach((value, holder) -> holder.bindValue((T)value));
+         List<Identifier> unboundEntries = this.byKey
+             .entrySet()
+diff --git a/net/minecraft/world/level/block/state/BlockBehaviour.java b/net/minecraft/world/level/block/state/BlockBehaviour.java
+index 977d045..26be2d3 100644
+--- a/net/minecraft/world/level/block/state/BlockBehaviour.java
++++ b/net/minecraft/world/level/block/state/BlockBehaviour.java
+@@ -1134,6 +1134,7 @@ public abstract class BlockBehaviour implements FeatureElement {
+ 
+         private static final class Cache {
+             private static final Direction[] DIRECTIONS = Direction.values();
++            private static final Direction.Axis[] AXES = Direction.Axis.values();
+             private static final int SUPPORT_TYPE_COUNT = SupportType.values().length;
+             public final VoxelShape collisionShape;
+             public final boolean largeCollisionShape;
+@@ -1153,8 +1154,14 @@ public abstract class BlockBehaviour implements FeatureElement {
+                     );
+                 }
+ 
+-                this.largeCollisionShape = Arrays.stream(Direction.Axis.values())
+-                    .anyMatch(axis -> this.collisionShape.min(axis) < 0.0 || this.collisionShape.max(axis) > 1.0);
++                boolean large = false;
++                for (Direction.Axis axis : AXES) {
++                    if (this.collisionShape.min(axis) < 0.0 || this.collisionShape.max(axis) > 1.0) {
++                        large = true;
++                        break;
++                    }
++                }
++                this.largeCollisionShape = large;
+                 this.faceSturdy = new boolean[DIRECTIONS.length * SUPPORT_TYPE_COUNT];
+ 
+                 for (Direction direction : DIRECTIONS) {
+diff --git a/net/minecraft/world/level/block/state/StateDefinition.java b/net/minecraft/world/level/block/state/StateDefinition.java
+index a93b55f..f874b54 100644
+--- a/net/minecraft/world/level/block/state/StateDefinition.java
++++ b/net/minecraft/world/level/block/state/StateDefinition.java
+@@ -120,21 +120,38 @@ public class StateDefinition<O, S extends StateHolder<O, S>> {
+         }
+ 
+         List<List<Comparable<?>>> stateValues = Lists.cartesianProduct(allPropertyValues);
+-        Map<List<Comparable<?>>, S> statesByValues = new HashMap<>();
+         ImmutableList.Builder<S> states = ImmutableList.builderWithExpectedSize(stateValues.size());
+ 
+         for (List<Comparable<?>> values : stateValues) {
+             List<Comparable<?>> valuesCopy = List.copyOf(values);
+             S blockState = (S)factory.create(owner, propertyKeys, valuesCopy.toArray(EMPTY_VALUES));
+-            statesByValues.put(valuesCopy, blockState);
+             states.add(blockState);
+         }
+ 
+-        StateDefinition.StateCollection<S> stateCollection = new StateDefinition.StateCollection<>(statesByValues, new HashMap<>());
+-        statesByValues.forEach((valuesx, state) -> state.initializeNeighbors(stateCollection.fillNeighborsForState(propertyKeys, valuesx)));
++        // Moonrise uses its own table, not the transient legacy neighbors.
++        assert allInternalIndicesMatch(propertyKeys);
+         return initStateTables(states.build());  // Paper - optimise blockstate property access
+     }
+ 
++    private static boolean allInternalIndicesMatch(final Property<?>[] propertyKeys) {
++        for (Property<?> property : propertyKeys) {
++            if (!internalIndicesMatch(property)) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    private static <T extends Comparable<T>> boolean internalIndicesMatch(final Property<T> property) {
++        List<T> values = property.getPossibleValues();
++        for (int i = 0; i < values.size(); ++i) {
++            if (property.getInternalIndex(values.get(i)) != i) {
++                return false;
++            }
++        }
++        return true;
++    }
++
+     private static <S extends StateHolder<?, ?>> S[][] emptyNeighbors() {
+         return (S[][])EMPTY_NEIGHBORS;
+     }
