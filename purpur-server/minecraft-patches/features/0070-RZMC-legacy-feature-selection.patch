@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:24:35 +0500
+Subject: [PATCH] RZMC v0.53: Optimize randomized blocks and lake decoration
+
+Port from the previous RZMC source tree; original patches: 0135-RZMC-051-audit-119.patch, 0138-RZMC-051-audit-059.patch, 0139-RZMC-051-audit-117.patch, 0140-RZMC-051-audit-204.patch
+
+diff --git a/net/minecraft/world/level/levelgen/feature/LakeFeature.java b/net/minecraft/world/level/levelgen/feature/LakeFeature.java
+index b3c522b..a788faa 100644
+--- a/net/minecraft/world/level/levelgen/feature/LakeFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/LakeFeature.java
+@@ -46,7 +46,8 @@ public record LakeFeature(
+         }
+ 
+         origin = origin.offset(-8, -4, -8);
+-        boolean[] grid = new boolean[2048];
++        // One column per X/Z. The low eight bits hold occupied Y positions, the next eight the validated rim.
++        int[] columns = new int[16 * 16];
+         int spots = random.nextInt(4) + 4;
+ 
+         for (int i = 0; i < spots; i++) {
+@@ -65,7 +66,7 @@ public record LakeFeature(
+                         double zd = (zz - zp) / (zr / 2.0);
+                         double d = xd * xd + yd * yd + zd * zd;
+                         if (d < 1.0) {
+-                            grid[(xx * 16 + zz) * 8 + yy] = true;
++                            columns[xx * 16 + zz] |= 1 << yy;
+                         }
+                     }
+                 }
+@@ -76,30 +77,29 @@ public record LakeFeature(
+ 
+         for (int xx = 0; xx < 16; xx++) {
+             for (int zz = 0; zz < 16; zz++) {
+-                for (int yy = 0; yy < 8; yy++) {
+-                    boolean check = !grid[(xx * 16 + zz) * 8 + yy]
+-                        && (
+-                            xx < 15 && grid[((xx + 1) * 16 + zz) * 8 + yy]
+-                                || xx > 0 && grid[((xx - 1) * 16 + zz) * 8 + yy]
+-                                || zz < 15 && grid[(xx * 16 + zz + 1) * 8 + yy]
+-                                || zz > 0 && grid[(xx * 16 + (zz - 1)) * 8 + yy]
+-                                || yy < 7 && grid[(xx * 16 + zz) * 8 + yy + 1]
+-                                || yy > 0 && grid[(xx * 16 + zz) * 8 + (yy - 1)]
+-                        );
+-                    if (check) {
+-                        BlockPos offsetPos = origin.offset(xx, yy, zz);
+-                        BlockState blockState = level.getBlockState(offsetPos);
+-                        if (yy >= 4 && blockState.liquid()) {
+-                            return false;
+-                        }
++                int index = xx * 16 + zz;
++                int inside = columns[index];
++                int neighbors = (inside << 1) | (inside >>> 1);
++                if (xx > 0) neighbors |= columns[index - 16];
++                if (xx < 15) neighbors |= columns[index + 16];
++                if (zz > 0) neighbors |= columns[index - 1];
++                if (zz < 15) neighbors |= columns[index + 1];
++                int rim = neighbors & ~inside & 0xFF;
++                columns[index] = inside | (rim << 8);
++                for (int bits = rim; bits != 0; bits &= bits - 1) {
++                    int yy = Integer.numberOfTrailingZeros(bits);
++                    BlockPos offsetPos = origin.offset(xx, yy, zz);
++                    BlockState blockState = level.getBlockState(offsetPos);
++                    if (yy >= 4 && blockState.liquid()) {
++                        return false;
++                    }
+ 
+-                        if (yy < 4 && !blockState.isSolid() && blockState != fluid) {
+-                            return false;
+-                        }
++                    if (yy < 4 && !blockState.isSolid() && blockState != fluid) {
++                        return false;
++                    }
+ 
+-                        if (!this.canPlaceFeature.test(level, offsetPos)) {
+-                            return false;
+-                        }
++                    if (!this.canPlaceFeature.test(level, offsetPos)) {
++                        return false;
+                     }
+                 }
+             }
+@@ -107,16 +107,15 @@ public record LakeFeature(
+ 
+         for (int xx = 0; xx < 16; xx++) {
+             for (int zz = 0; zz < 16; zz++) {
+-                for (int yy = 0; yy < 8; yy++) {
+-                    if (grid[(xx * 16 + zz) * 8 + yy]) {
+-                        BlockPos placePos = origin.offset(xx, yy, zz);
+-                        if (this.canReplaceWithAirOrFluid.test(level, placePos)) {
+-                            boolean placeAir = yy >= 4;
+-                            level.setBlock(placePos, placeAir ? AIR : fluid, Block.UPDATE_CLIENTS);
+-                            if (placeAir) {
+-                                level.scheduleTick(placePos, AIR.getBlock(), 0);
+-                                this.markAboveForPostProcessing(level, placePos);
+-                            }
++                for (int bits = columns[xx * 16 + zz] & 0xFF; bits != 0; bits &= bits - 1) {
++                    int yy = Integer.numberOfTrailingZeros(bits);
++                    BlockPos placePos = origin.offset(xx, yy, zz);
++                    if (this.canReplaceWithAirOrFluid.test(level, placePos)) {
++                        boolean placeAir = yy >= 4;
++                        level.setBlock(placePos, placeAir ? AIR : fluid, Block.UPDATE_CLIENTS);
++                        if (placeAir) {
++                            level.scheduleTick(placePos, AIR.getBlock(), 0);
++                            this.markAboveForPostProcessing(level, placePos);
+                         }
+                     }
+                 }
+@@ -127,17 +126,9 @@ public record LakeFeature(
+         if (!barrier.isAir()) {
+             for (int xx = 0; xx < 16; xx++) {
+                 for (int zz = 0; zz < 16; zz++) {
+-                    for (int yy = 0; yy < 8; yy++) {
+-                        boolean check = !grid[(xx * 16 + zz) * 8 + yy]
+-                            && (
+-                                xx < 15 && grid[((xx + 1) * 16 + zz) * 8 + yy]
+-                                    || xx > 0 && grid[((xx - 1) * 16 + zz) * 8 + yy]
+-                                    || zz < 15 && grid[(xx * 16 + zz + 1) * 8 + yy]
+-                                    || zz > 0 && grid[(xx * 16 + (zz - 1)) * 8 + yy]
+-                                    || yy < 7 && grid[(xx * 16 + zz) * 8 + yy + 1]
+-                                    || yy > 0 && grid[(xx * 16 + zz) * 8 + (yy - 1)]
+-                            );
+-                        if (check && (yy < 4 || random.nextInt(2) != 0)) {
++                    for (int bits = columns[xx * 16 + zz] >>> 8; bits != 0; bits &= bits - 1) {
++                        int yy = Integer.numberOfTrailingZeros(bits);
++                        if (yy < 4 || random.nextInt(2) != 0) {
+                             BlockPos offset = origin.offset(xx, yy, zz);
+                             BlockState blockState = level.getBlockState(offset);
+                             if (blockState.isSolid() && this.canReplaceWithBarrier.test(level, offset)) {
+diff --git a/net/minecraft/world/level/levelgen/feature/WeightedRandomSelectorFeature.java b/net/minecraft/world/level/levelgen/feature/WeightedRandomSelectorFeature.java
+index a7afedb..5ea5ad3 100644
+--- a/net/minecraft/world/level/levelgen/feature/WeightedRandomSelectorFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/WeightedRandomSelectorFeature.java
+@@ -31,6 +31,6 @@ public record WeightedRandomSelectorFeature(WeightedList<Holder<PlacedFeature>>
+     @Override
+     public boolean place(final WorldGenLevel level, final ChunkGenerator chunkGenerator, final RandomSource random, final BlockPos origin) {
+         Optional<Holder<PlacedFeature>> featureToPlace = this.features.getRandom(random);
+-        return featureToPlace.<Boolean>map(placedFeatureHolder -> placedFeatureHolder.value().place(level, chunkGenerator, random, origin)).orElse(false);
++        return featureToPlace.isPresent() && featureToPlace.get().value().place(level, chunkGenerator, random, origin);
+     }
+ }
+diff --git a/net/minecraft/world/level/levelgen/feature/stateproviders/RandomBlockProvider.java b/net/minecraft/world/level/levelgen/feature/stateproviders/RandomBlockProvider.java
+index 2525462..736fd67 100644
+--- a/net/minecraft/world/level/levelgen/feature/stateproviders/RandomBlockProvider.java
++++ b/net/minecraft/world/level/levelgen/feature/stateproviders/RandomBlockProvider.java
+@@ -26,15 +26,13 @@ public record RandomBlockProvider(HolderSet<Block> blocks) implements BlockState
+ 
+     @Override
+     public BlockState getState(final LevelAccessor level, final RandomSource random, final BlockPos pos) {
+-        return this.getState(random).orElseGet(() -> level.getBlockState(pos));
++        BlockState state = this.getOptionalState(level, random, pos);
++        return state == null ? level.getBlockState(pos) : state;
+     }
+ 
+     @Override
+     public @Nullable BlockState getOptionalState(final LevelAccessor level, final RandomSource random, final BlockPos pos) {
+-        return this.getState(random).orElse(null);
+-    }
+-
+-    private Optional<BlockState> getState(final RandomSource random) {
+-        return this.blocks.getRandomElement(random).map(Holder::value).map(Block::defaultBlockState);
++        Optional<Holder<Block>> chosen = this.blocks.getRandomElement(random);
++        return chosen.isPresent() ? chosen.get().value().defaultBlockState() : null;
+     }
+ }
+diff --git a/net/minecraft/world/level/levelgen/feature/stateproviders/RandomizedIntStateProvider.java b/net/minecraft/world/level/levelgen/feature/stateproviders/RandomizedIntStateProvider.java
+index b50d3b2..f3d0b67 100644
+--- a/net/minecraft/world/level/levelgen/feature/stateproviders/RandomizedIntStateProvider.java
++++ b/net/minecraft/world/level/levelgen/feature/stateproviders/RandomizedIntStateProvider.java
+@@ -4,7 +4,6 @@ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.MapCodec;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
+ import java.util.Collection;
+-import java.util.Optional;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Holder;
+ import net.minecraft.util.RandomSource;
+@@ -58,8 +57,9 @@ public class RandomizedIntStateProvider implements BlockStateProvider {
+     @Override
+     public BlockState getState(final LevelAccessor level, final RandomSource random, final BlockPos pos) {
+         BlockState unmodifiedState = this.source.value().getState(level, random, pos);
+-        if (this.property == null || !unmodifiedState.hasProperty(this.property)) {
+-            IntegerProperty property = findProperty(unmodifiedState, this.propertyName);
++        IntegerProperty property = this.property;
++        if (property == null || !unmodifiedState.hasProperty(property)) {
++            property = findProperty(unmodifiedState, this.propertyName);
+             if (property == null) {
+                 return unmodifiedState;
+             }
+@@ -67,16 +67,15 @@ public class RandomizedIntStateProvider implements BlockStateProvider {
+             this.property = property;
+         }
+ 
+-        return unmodifiedState.setValue(this.property, this.values.sample(random));
++        return unmodifiedState.setValue(property, this.values.sample(random));
+     }
+ 
+     private static @Nullable IntegerProperty findProperty(final BlockState source, final String propertyName) {
+-        Collection<Property<?>> properties = source.getProperties();
+-        Optional<IntegerProperty> found = properties.stream()
+-            .filter(p -> p.getName().equals(propertyName))
+-            .filter(p -> p instanceof IntegerProperty)
+-            .map(p -> (IntegerProperty)p)
+-            .findAny();
+-        return found.orElse(null);
++        for (Property<?> property : source.getProperties()) {
++            if (property.getName().equals(propertyName) && property instanceof IntegerProperty integer) {
++                return integer;
++            }
++        }
++        return null;
+     }
+ }
