@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 18:50:16 +0500
+Subject: [PATCH] RZMC v0.92: Reconcile block predictions within the active
+ loaded world
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 4989047..a4f34d0 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -283,12 +283,14 @@ public class ServerPlayerGameMode {
+                 // CraftBukkit start
+                 // Note that we don't need to resync blocks, block acks will handle it properly for everything but block entities already
+                 if (event.useItemInHand() == org.bukkit.event.Event.Result.DENY) {
++                    if (this.captureSentBlockEntities && blockState.hasBlockEntity()) this.capturedBlockEntity = true;
+                     return;
+                 }
+ 
+                 org.bukkit.event.block.BlockDamageEvent blockEvent = org.bukkit.craftbukkit.event.CraftEventFactory.callBlockDamageEvent(this.player, pos, direction, this.player.getInventory().getSelectedItem(), progress >= 1.0f); // Paper - Add BlockFace to BlockDamageEvent
+ 
+                 if (blockEvent.isCancelled()) {
++                    if (this.captureSentBlockEntities && blockState.hasBlockEntity()) this.capturedBlockEntity = true;
+                     return;
+                 }
+ 
+@@ -790,10 +792,10 @@ public class ServerPlayerGameMode {
+     private InteractionResult rzmcRejectBlockUse(ServerPlayer player, Level level, BlockPos pos, BlockState state, InteractionHand hand) {
+         this.interactResult = true;
+         player.containerMenu.forceHeldSlot(hand);
+-        if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
++        if (level instanceof ServerLevel serverLevel && state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
+             boolean lower = state.getValue(net.minecraft.world.level.block.DoorBlock.HALF)
+                 == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER;
+-            player.connection.send(new ClientboundBlockUpdatePacket(level, lower ? pos.above() : pos.below()));
++            player.connection.rzmcSendLoadedBlockCorrection(serverLevel, lower ? pos.above() : pos.below());
+         }
+         return InteractionResult.FAIL;
+     }
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 1519fda..69edcef 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2190,10 +2190,14 @@ public class ServerGamePacketListenerImpl
+                     this.player.gameMode.capturedBlockEntity = false;
+                     this.player.gameMode.captureSentBlockEntities = true;
+                     // Paper end - Send block entities after destroy prediction
+-                    this.player.gameMode.handleBlockBreakAction(pos, action, packet.getDirection(), this.player.level().getMaxY(), packet.getSequence());
+-                    this.ackBlockChangesUpTo(packet.getSequence());
++                    final ServerLevel predictionLevel = this.player.level();
++                    try {
++                        this.player.gameMode.handleBlockBreakAction(pos, action, packet.getDirection(), predictionLevel.getMaxY(), packet.getSequence());
++                        this.ackBlockChangesUpTo(packet.getSequence());
++                    } finally {
++                        this.player.gameMode.captureSentBlockEntities = false;
++                    }
+                     // Paper start - Send block entities after destroy prediction
+-                    this.player.gameMode.captureSentBlockEntities = false;
+                     // If a block entity was modified speedup the block change ack to avoid the block entity
+                     // being overridden.
+                     if (this.player.gameMode.capturedBlockEntity) {
+@@ -2202,9 +2206,12 @@ public class ServerGamePacketListenerImpl
+                         this.player.connection.ackBlockChangesUpTo = -1;
+ 
+                         this.player.gameMode.capturedBlockEntity = false;
+-                        BlockEntity blockEntity = this.player.level().getBlockEntity(pos);
++                        BlockEntity blockEntity = this.player.level() == predictionLevel
++                            && predictionLevel.getChunkIfLoadedImmediately(pos.getX() >> 4, pos.getZ() >> 4) instanceof net.minecraft.world.level.chunk.LevelChunk loaded
++                            ? loaded.getBlockEntity(pos) : null;
+                         if (blockEntity != null) {
+-                            this.player.connection.send(blockEntity.getUpdatePacket());
++                            var update = blockEntity.getUpdatePacket();
++                            if (update != null) this.player.connection.send(update);
+                         }
+                     }
+                     // Paper end - Send block entities after destroy prediction
+@@ -2329,8 +2336,8 @@ public class ServerGamePacketListenerImpl
+                                 // this.player.sendBuildLimitMessage(true, maxY); // Paper - Fix MC-306582: Fix build limit message being sent when it shouldn't be
+                             }
+ 
+-                            this.send(new ClientboundBlockUpdatePacket(level, pos));
+-                            this.send(new ClientboundBlockUpdatePacket(level, pos.relative(direction)));
++                            this.rzmcSendLoadedBlockCorrection(level, pos);
++                            this.rzmcSendLoadedBlockCorrection(level, pos.relative(direction));
+                         }
+                         if (io.papermc.paper.configuration.GlobalConfiguration.get().unsupportedSettings.updateEquipmentOnPlayerActions) this.player.detectEquipmentUpdates(); // Paper - Force update attributes.
+                         // Paper - Remove unused warning
+@@ -2340,6 +2347,12 @@ public class ServerGamePacketListenerImpl
+         }
+     }
+ 
++    public void rzmcSendLoadedBlockCorrection(final ServerLevel level, final BlockPos pos) {
++        if (this.player.level() != level) return;
++        final var state = level.getBlockStateIfLoaded(pos);
++        if (state != null) this.send(new ClientboundBlockUpdatePacket(pos, state));
++    }
++
+     @Override
+     public void handleUseItem(final ServerboundUseItemPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
+diff --git a/net/minecraft/world/item/BucketItem.java b/net/minecraft/world/item/BucketItem.java
+index 4550436..d01155a 100644
+--- a/net/minecraft/world/item/BucketItem.java
++++ b/net/minecraft/world/item/BucketItem.java
+@@ -67,8 +67,10 @@ public class BucketItem extends Item implements DispensibleContainerItem {
+                 ? serverPlayer.gameMode.rzmcBucketCadence() : null;
+             if (rzmcCadence != null && !rzmcCadence.begin(level.getServer().getTickCount(), 2)) {
+                 ServerPlayer serverPlayer = (ServerPlayer)player;
+-                serverPlayer.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(level, pos));
+-                serverPlayer.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(level, directionOffsetPos));
++                if (level instanceof ServerLevel serverLevel) {
++                    serverPlayer.connection.rzmcSendLoadedBlockCorrection(serverLevel, pos);
++                    serverPlayer.connection.rzmcSendLoadedBlockCorrection(serverLevel, directionOffsetPos);
++                }
+                 player.containerMenu.sendAllDataToRemote();
+                 return InteractionResult.FAIL;
+             }
