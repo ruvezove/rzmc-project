@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 21:05:07 +0500
+Subject: [PATCH] RZMC v1.02: Use a monotonic clock for server startup duration
+
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 030e8cf..9ad0c62 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1308,8 +1308,8 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             // everything is init before watchdog tick.
+             // anything at 3+ won't be caught here but also will trip watchdog....
+             // tasks are default scheduled at -1 + delay, and first tick will tick at 1
+-            final long actualDoneTimeMs = System.currentTimeMillis() - org.bukkit.craftbukkit.Main.BOOT_TIME.toEpochMilli(); // Paper - Improve startup message
+-            LOGGER.info("Done ({})! For help, type \"help\"", String.format(java.util.Locale.ROOT, "%.3fs", actualDoneTimeMs / 1000.00D)); // Paper - Improve startup message
++            final long actualDoneTimeNanos = System.nanoTime() - org.bukkit.craftbukkit.Main.BOOT_TIME_NANOS;
++            LOGGER.info("Done ({})! For help, type \"help\"", String.format(java.util.Locale.ROOT, "%.3fs", actualDoneTimeNanos / 1_000_000_000.0D)); // Paper - Improve startup message
+             this.hasStarted = true;
+             org.spigotmc.WatchdogThread.tick();
+             // Paper end

@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 21:05:07 +0500
+Subject: [PATCH] RZMC v1.02: Track monotonic boot time
+
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/Main.java b/src/main/java/org/bukkit/craftbukkit/Main.java
+index e3245c59e..e3ce74300 100644
+--- a/src/main/java/org/bukkit/craftbukkit/Main.java
++++ b/src/main/java/org/bukkit/craftbukkit/Main.java
+@@ -12,6 +12,7 @@ import static java.util.Arrays.asList;
+ 
+ public class Main {
+     public static final java.time.Instant BOOT_TIME = java.time.Instant.now(); // Paper - track initial start time
++    public static final long BOOT_TIME_NANOS = System.nanoTime();
+     public static boolean useJline = true;
+     public static boolean useConsole = true;
+ 
