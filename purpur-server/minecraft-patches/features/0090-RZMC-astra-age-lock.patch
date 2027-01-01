@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:31:38 +0500
+Subject: [PATCH] RZMC v0.77: Respect adult age locks during cooldown
+
+Port from the previous RZMC source tree; original patches: 0415-RZMC-Astra-W247.patch
+
+diff --git a/net/minecraft/world/entity/AgeableMob.java b/net/minecraft/world/entity/AgeableMob.java
+index 6541fe1..69bd9f1 100644
+--- a/net/minecraft/world/entity/AgeableMob.java
++++ b/net/minecraft/world/entity/AgeableMob.java
+@@ -205,7 +205,7 @@ public abstract class AgeableMob extends PathfinderMob {
+             int age = this.getAge();
+             if (this.canAgeUp()) {
+                 this.setAge(++age);
+-            } else if (age > 0) {
++            } else if (age > 0 && !this.isAgeLocked()) {
+                 this.setAge(--age);
+             }
+         }
+@@ -231,7 +231,7 @@ public abstract class AgeableMob extends PathfinderMob {
+                 int age = this.getAge();
+                 if (this.canAgeUp()) {
+                     this.setAge(++age);
+-                } else if (age > 0) {
++                } else if (age > 0 && !this.isAgeLocked()) {
+                     this.setAge(--age);
+                 }
+             }
