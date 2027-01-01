@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 19:16:52 +0500
+Subject: [PATCH] BugFix v0.84: Bound multiface generation and support reads
+
+
+diff --git a/net/minecraft/world/level/block/MultifaceSpreader.java b/net/minecraft/world/level/block/MultifaceSpreader.java
+index 2cbd6be..e10f884 100644
+--- a/net/minecraft/world/level/block/MultifaceSpreader.java
++++ b/net/minecraft/world/level/block/MultifaceSpreader.java
+@@ -104,7 +104,7 @@ public class MultifaceSpreader {
+         if (this.config.isOtherBlockValidAsSource(state) || this.config.hasFace(state, startingFace) && !this.config.hasFace(state, spreadDirection)) {
+             for (MultifaceSpreader.SpreadType type : this.config.getSpreadTypes()) {
+                 MultifaceSpreader.SpreadPos spreadPos = type.getSpreadPos(pos, spreadDirection, startingFace);
+-                if (canSpreadInto.test(level, pos, spreadPos)) {
++                if (rzmcCanSpreadInGenerationArea(level, spreadPos) && canSpreadInto.test(level, pos, spreadPos)) {
+                     return Optional.of(spreadPos);
+                 }
+             }
+@@ -116,10 +116,19 @@ public class MultifaceSpreader {
+     }
+ 
+     public Optional<MultifaceSpreader.SpreadPos> spreadToFace(final LevelAccessor level, final MultifaceSpreader.SpreadPos spreadPos, final boolean postProcess) {
++        if (!rzmcCanSpreadInGenerationArea(level, spreadPos)) return Optional.empty();
+         BlockState oldState = level.getBlockState(spreadPos.pos());
+         return this.config.placeBlock(level, spreadPos, oldState, postProcess) ? Optional.of(spreadPos) : Optional.empty();
+     }
+ 
++    private static boolean rzmcCanSpreadInGenerationArea(BlockGetter level, SpreadPos spreadPos) {
++        if (!(level instanceof net.minecraft.server.level.WorldGenRegion region)) return true;
++        BlockPos target = spreadPos.pos();
++        BlockPos support = target.relative(spreadPos.face());
++        return !region.isOutsideBuildHeight(target) && !region.isOutsideBuildHeight(support)
++            && region.isWithinWriteZone(target) && region.isWithinWriteZone(support);
++    }
++
+     public static class DefaultSpreaderConfig implements MultifaceSpreader.SpreadConfig {
+         protected final MultifaceBlock block;
+ 
+diff --git a/net/minecraft/world/level/levelgen/feature/MultifaceGrowthFeature.java b/net/minecraft/world/level/levelgen/feature/MultifaceGrowthFeature.java
+index 6d5b80e..3d1446e 100644
+--- a/net/minecraft/world/level/levelgen/feature/MultifaceGrowthFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/MultifaceGrowthFeature.java
+@@ -60,7 +60,7 @@ public record MultifaceGrowthFeature(
+ 
+     @Override
+     public boolean place(final WorldGenLevel level, final ChunkGenerator chunkGenerator, final RandomSource random, final BlockPos origin) {
+-        if (!isAirOrWater(level.getBlockState(origin))) {
++        if (!rzmcWithinGenerationArea(level, origin) || !isAirOrWater(level.getBlockState(origin))) {
+             return false;
+         } else if (!(this.placeBlock instanceof MultifaceSpreadeableBlock placerBlock)) {
+             return false;
+@@ -106,17 +106,20 @@ public record MultifaceGrowthFeature(
+         final RandomSource random,
+         final List<Direction> placementDirections
+     ) {
++        if (!rzmcWithinGenerationArea(level, pos) || !level.ensureCanWrite(pos)) return false;
+         BlockPos.MutableBlockPos mutable = pos.mutable();
+ 
+         for (Direction placementDirection : placementDirections) {
+-            BlockState neighbourState = level.getBlockState(mutable.setWithOffset(pos, placementDirection));
++            mutable.setWithOffset(pos, placementDirection);
++            if (!rzmcWithinGenerationArea(level, mutable)) continue;
++            BlockState neighbourState = level.getBlockState(mutable);
+             if (neighbourState.is(this.canBePlacedOn)) {
+                 BlockState newState = placerBlock.getStateForPlacement(oldState, level, pos, placementDirection);
+                 if (newState == null) {
+                     return false;
+                 }
+ 
+-                level.setBlockAndUpdate(pos, newState);
++                if (!level.setBlockAndUpdate(pos, newState)) return false;
+                 level.getChunk(pos).markPosForPostProcessing(pos);
+                 if (random.nextFloat() < this.chanceOfSpreading) {
+                     placerBlock.getSpreader().spreadFromFaceTowardRandomDirection(newState, level, pos, placementDirection, random, true);
+@@ -154,6 +157,11 @@ public record MultifaceGrowthFeature(
+         return Util.shuffledCopy(this.validDirections(), random);
+     }
+ 
++    private static boolean rzmcWithinGenerationArea(WorldGenLevel level, BlockPos pos) {
++        return !level.isOutsideBuildHeight(pos)
++            && (!(level instanceof net.minecraft.server.level.WorldGenRegion region) || region.isWithinWriteZone(pos));
++    }
++
+     private static boolean isAirOrWater(final BlockState state) {
+         return state.isAir() || state.is(Blocks.WATER);
+     }
