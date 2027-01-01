@@ -77,6 +77,7 @@ public class PurpurConfig {
         version = getInt("config-version", 50);
         set("config-version", 50);
 
+        RzmcConfig.init(new File("rzmc.yml"), config);
         readConfig(PurpurConfig.class, null);
 
         Block.BLOCK_STATE_REGISTRY.forEach(BlockBehaviour.BlockStateBase::initCache);
@@ -129,30 +130,6 @@ public class PurpurConfig {
     private static String getString(String path, String def) {
         config.addDefault(path, def);
         return config.getString(path, config.getString(path));
-    }
-
-    // Read by Netty threads; config reloads must publish changes safely.
-    public static volatile boolean rzmcNativeBadPackets = true;
-    private static void rzmcNativeBadPacketsSettings() {
-        rzmcNativeBadPackets = getBoolean("settings.security.native-bad-packets", true);
-    }
-
-    public static boolean rzmcNativeFastUse = true;
-    public static int rzmcInstantUseDelayTicks = 4;
-    public static Map<String, Integer> rzmcProjectileCooldownOverrides = Map.of();
-    private static void rzmcNativeUseCadenceSettings() {
-        rzmcNativeFastUse = getBoolean("settings.security.native-fast-use", true);
-        rzmcInstantUseDelayTicks = Math.clamp(getInt("settings.security.instant-use-delay-ticks", 4), 1, 1200);
-        final String path = "settings.security.projectile-cooldowns";
-        if (!config.contains(path, true)) config.createSection(path);
-        Map<String, Integer> overrides = new HashMap<>();
-        ConfigurationSection section = config.getConfigurationSection(path);
-        if (section != null) {
-            section.getValues(false).forEach((key, value) -> {
-                if (value instanceof Integer ticks && ticks >= 0 && ticks <= 1200) overrides.put(key, ticks);
-            });
-        }
-        rzmcProjectileCooldownOverrides = Map.copyOf(overrides);
     }
 
     private static boolean getBoolean(String path, boolean def) {

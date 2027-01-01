@@ -1,0 +1,63 @@
+package org.purpurmc.purpur;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.YamlConfiguration;
+
+public final class RzmcConfig {
+    private static final String BAD_PACKETS = "settings.security.native-bad-packets";
+    private static final String FAST_USE = "settings.security.native-fast-use";
+    private static final String INSTANT_DELAY = "settings.security.instant-use-delay-ticks";
+    private static final String COOLDOWNS = "settings.security.projectile-cooldowns";
+    private static final List<String> LEGACY_PATHS = List.of(BAD_PACKETS, FAST_USE, INSTANT_DELAY, COOLDOWNS);
+
+    public static volatile boolean rzmcNativeBadPackets = true;
+    public static boolean rzmcNativeFastUse = true;
+    public static int rzmcInstantUseDelayTicks = 4;
+    public static Map<String, Integer> rzmcProjectileCooldownOverrides = Map.of();
+
+    private RzmcConfig() {}
+
+    public static void init(File file, YamlConfiguration legacy) {
+        YamlConfiguration next = new YamlConfiguration();
+        try {
+            if (file.exists()) next.load(file);
+            // Existing RZMC settings take precedence. Migrate only the formerly owned keys.
+            for (String path : LEGACY_PATHS) {
+                if (!next.contains(path, true) && legacy.contains(path, true)) {
+                    Object value = legacy.get(path);
+                    if (value instanceof ConfigurationSection section) next.createSection(path, section.getValues(false));
+                    else next.set(path, value);
+                }
+            }
+            next.options().header("RZMC anti-cheat configuration").copyDefaults(true);
+            next.addDefault(BAD_PACKETS, true);
+            next.addDefault(FAST_USE, true);
+            next.addDefault(INSTANT_DELAY, 4);
+            if (!next.contains(COOLDOWNS, true)) next.createSection(COOLDOWNS);
+            Map<String, Integer> overrides = new HashMap<>();
+            ConfigurationSection section = next.getConfigurationSection(COOLDOWNS);
+            if (section != null) {
+                section.getValues(false).forEach((key, value) -> {
+                    if (value instanceof Integer ticks && ticks >= 0 && ticks <= 1200) overrides.put(key, ticks);
+                });
+            }
+            next.save(file);
+            // Do not remove the legacy copies before the new configuration is safely saved.
+            for (String path : LEGACY_PATHS) {
+                if (legacy.contains(path, true)) legacy.set(path, null);
+            }
+            rzmcNativeFastUse = next.getBoolean(FAST_USE, true);
+            rzmcInstantUseDelayTicks = Math.clamp(next.getInt(INSTANT_DELAY, 4), 1, 1200);
+            rzmcProjectileCooldownOverrides = Map.copyOf(overrides);
+            rzmcNativeBadPackets = next.getBoolean(BAD_PACKETS, true);
+        } catch (IOException | InvalidConfigurationException ex) {
+            throw new IllegalStateException("Could not load or save RZMC configuration: " + file, ex);
+        }
+    }
+}

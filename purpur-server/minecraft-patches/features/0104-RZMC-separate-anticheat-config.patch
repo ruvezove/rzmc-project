@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 17:49:50 +0500
+Subject: [PATCH] RZMC v0.89: Separate anti-cheat configuration into rzmc.yml
+
+
+diff --git a/net/minecraft/network/PacketDecoder.java b/net/minecraft/network/PacketDecoder.java
+index 217a4f8..d69b835 100644
+--- a/net/minecraft/network/PacketDecoder.java
++++ b/net/minecraft/network/PacketDecoder.java
+@@ -35,7 +35,7 @@ public class PacketDecoder<T extends PacketListener> extends ByteToMessageDecode
+         }
+ 
+         PacketType<? extends Packet<? super T>> packetId = packet.type();
+-        if (org.purpurmc.purpur.PurpurConfig.rzmcNativeBadPackets
++        if (org.purpurmc.purpur.RzmcConfig.rzmcNativeBadPackets
+             && this.protocolInfo.flow() == net.minecraft.network.protocol.PacketFlow.SERVERBOUND) {
+             org.purpurmc.purpur.network.NativeBadPackets.validate(this.protocolInfo.flow(), packet, packetId);
+         }
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 4ed193b..05110d4 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -489,17 +489,17 @@ public class ServerPlayerGameMode {
+         int oldDamage = itemStack.getDamageValue();
+         final ItemStack stackBeforeUse = itemStack.copy(); // Paper - Store stack before use for interact prediction check
+         // RZMC - preserve native item cooldowns and time-consuming item use.
+-        final boolean rzmcInstant = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse
++        final boolean rzmcInstant = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+             && !itemStack.has(net.minecraft.core.component.DataComponents.USE_COOLDOWN)
+             && itemStack.getUseDuration(player) <= 0;
+-        final boolean rzmcEgg = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse
++        final boolean rzmcEgg = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+             && itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem;
+         final Integer rzmcOverride = rzmcInstant && !rzmcEgg
+-            ? org.purpurmc.purpur.PurpurConfig.rzmcProjectileCooldownOverrides.get(
++            ? org.purpurmc.purpur.RzmcConfig.rzmcProjectileCooldownOverrides.get(
+                 net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(itemStack.getItem()).toString())
+             : null;
+         final int rzmcDelay = rzmcEgg ? 4 : rzmcInstant
+-            ? (rzmcOverride == null ? org.purpurmc.purpur.PurpurConfig.rzmcInstantUseDelayTicks : rzmcOverride)
++            ? (rzmcOverride == null ? org.purpurmc.purpur.RzmcConfig.rzmcInstantUseDelayTicks : rzmcOverride)
+             : 0;
+         final boolean rzmcReserved = rzmcDelay > 0;
+         final var rzmcItemCadence = rzmcEgg ? this.rzmcSpawnEggCadence : this.rzmcInstantUseCadence;
+@@ -611,7 +611,7 @@ public class ServerPlayerGameMode {
+         } else if (this.gameModeForPlayer == GameType.SPECTATOR) {
+             MenuProvider menuProvider = state.getMenuProvider(level, pos);
+             if (menuProvider != null) {
+-                final boolean rzmcReserved = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse;
++                final boolean rzmcReserved = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse;
+                 if (rzmcReserved && !this.rzmcBlockInteractionCadence.begin(this.level.getServer().getTickCount(), 4)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+                 }
+@@ -646,7 +646,7 @@ public class ServerPlayerGameMode {
+             boolean suppressUsingBlock = player.isSecondaryUseActive() && haveSomethingInOurHands;
+             ItemStack usedItemStack = itemStack.copy();
+             if (!suppressUsingBlock || (player.level().purpurConfig.composterBulkProcess && state.is(net.minecraft.world.level.block.Blocks.COMPOSTER))) { // Purpur - Sneak to bulk process composter
+-                final int rzmcBlockDelay = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse
++                final int rzmcBlockDelay = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+                     ? org.purpurmc.purpur.network.NativeBlockUsePolicy.delay(state, level, pos, player.getItemInHand(hand), hand) : 0;
+                 final var rzmcBlockCadence = rzmcBlockDelay == 8 ? this.rzmcOpenBlockCadence : this.rzmcBlockInteractionCadence;
+                 final boolean rzmcBlockReserved = rzmcBlockDelay > 0;
+@@ -677,7 +677,7 @@ public class ServerPlayerGameMode {
+ 
+             if (!itemStack.isEmpty() && !this.interactResult) { // Spigot -  add !this.interactResult SPIGOT-764
+                 UseOnContext context = new UseOnContext(player, hand, hitResult);
+-                final boolean rzmcEggReserved = org.purpurmc.purpur.PurpurConfig.rzmcNativeFastUse
++                final boolean rzmcEggReserved = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+                     && itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem;
+                 if (rzmcEggReserved && !this.rzmcSpawnEggCadence.begin(this.level.getServer().getTickCount(), 4)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
