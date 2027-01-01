@@ -1,0 +1,310 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:23:08 +0500
+Subject: [PATCH] RZMC v0.46: Optimize animal variants and state serialization
+
+Port from the previous RZMC source tree; original patches: 0112-RZMC-051-audit-A2Cow.patch, 0113-RZMC-051-audit-109.patch, 0122-RZMC-051-audit-031.patch, 0123-RZMC-051-audit-203H.patch, 0124-RZMC-051-audit-203L.patch, 0125-RZMC-051-audit-203P.patch, 0127-RZMC-051-audit-091c.patch, 0128-RZMC-051-audit-A2CatKey.patch, 0129-RZMC-051-audit-A2WolfKey.patch
+
+diff --git a/net/minecraft/world/entity/animal/axolotl/Axolotl.java b/net/minecraft/world/entity/animal/axolotl/Axolotl.java
+index adf937e..4dd0a6b 100644
+--- a/net/minecraft/world/entity/animal/axolotl/Axolotl.java
++++ b/net/minecraft/world/entity/animal/axolotl/Axolotl.java
+@@ -708,6 +708,8 @@ public class Axolotl extends Animal implements Bucketable {
+         BLUE(4, "blue", false);
+ 
+         public static final Axolotl.Variant DEFAULT = LUCY;
++        private static final Axolotl.Variant[] COMMON_VARIANTS = Arrays.stream(values()).filter(v -> v.common).toArray(Axolotl.Variant[]::new);
++        private static final Axolotl.Variant[] RARE_VARIANTS = Arrays.stream(values()).filter(v -> !v.common).toArray(Axolotl.Variant[]::new);
+         private static final IntFunction<Axolotl.Variant> BY_ID = ByIdMap.continuous(Axolotl.Variant::getId, values(), ByIdMap.OutOfBoundsStrategy.ZERO);
+         public static final StreamCodec<ByteBuf, Axolotl.Variant> STREAM_CODEC = ByteBufCodecs.idMapper(BY_ID, Axolotl.Variant::getId);
+         public static final Codec<Axolotl.Variant> CODEC = StringRepresentable.fromEnum(Axolotl.Variant::values);
+@@ -749,8 +751,7 @@ public class Axolotl extends Animal implements Bucketable {
+         }
+ 
+         private static Axolotl.Variant getSpawnVariant(final RandomSource random, final boolean common) {
+-            Axolotl.Variant[] validVariants = Arrays.stream(values()).filter(v -> v.common == common).toArray(Axolotl.Variant[]::new);
+-            return Util.getRandom(validVariants, random);
++            return Util.getRandom(common ? COMMON_VARIANTS : RARE_VARIANTS, random);
+         }
+     }
+ }
+diff --git a/net/minecraft/world/entity/animal/cow/Cow.java b/net/minecraft/world/entity/animal/cow/Cow.java
+index 80555a3..d67a849 100644
+--- a/net/minecraft/world/entity/animal/cow/Cow.java
++++ b/net/minecraft/world/entity/animal/cow/Cow.java
+@@ -125,7 +125,6 @@ public class Cow extends AbstractCow {
+ 
+     @Override
+     protected void addAdditionalSaveData(final ValueOutput output) {
+-        super.addAdditionalSaveData(output);
+         super.addAdditionalSaveData(output);
+         VariantUtils.writeVariant(output, this.getVariant());
+         this.getSoundVariant()
+diff --git a/net/minecraft/world/entity/animal/equine/Horse.java b/net/minecraft/world/entity/animal/equine/Horse.java
+index 55f604a..58cff38 100644
+--- a/net/minecraft/world/entity/animal/equine/Horse.java
++++ b/net/minecraft/world/entity/animal/equine/Horse.java
+@@ -38,6 +38,8 @@ import net.minecraft.world.level.storage.ValueOutput;
+ import org.jspecify.annotations.Nullable;
+ 
+ public class Horse extends AbstractHorse {
++    private static final Variant[] VARIANTS = Variant.values();
++    private static final Markings[] MARKINGS = Markings.values();
+     private static final EntityDataAccessor<Integer> DATA_ID_TYPE_VARIANT = SynchedEntityData.defineId(Horse.class, EntityDataSerializers.INT);
+     private static final EntityDimensions BABY_DIMENSIONS = EntityTypes.HORSE
+         .getDimensions()
+@@ -261,7 +263,7 @@ public class Horse extends AbstractHorse {
+                 } else if (selectSkin < 8) {
+                     variant = horsePartner.getVariant();
+                 } else {
+-                    variant = Util.getRandom(Variant.values(), this.random);
++                    variant = Util.getRandom(VARIANTS, this.random);
+                 }
+ 
+                 int selectMarking = this.random.nextInt(5);
+@@ -271,7 +273,7 @@ public class Horse extends AbstractHorse {
+                 } else if (selectMarking < 4) {
+                     markings = horsePartner.getMarkings();
+                 } else {
+-                    markings = Util.getRandom(Markings.values(), this.random);
++                    markings = Util.getRandom(MARKINGS, this.random);
+                 }
+ 
+                 baby.setVariantAndMarkings(variant, markings);
+@@ -301,11 +303,11 @@ public class Horse extends AbstractHorse {
+         if (groupData instanceof Horse.HorseGroupData) {
+             variant = ((Horse.HorseGroupData)groupData).variant;
+         } else {
+-            variant = Util.getRandom(Variant.values(), random);
++            variant = Util.getRandom(VARIANTS, random);
+             groupData = new Horse.HorseGroupData(variant);
+         }
+ 
+-        this.setVariantAndMarkings(variant, Util.getRandom(Markings.values(), random));
++        this.setVariantAndMarkings(variant, Util.getRandom(MARKINGS, random));
+         return super.finalizeSpawn(level, difficulty, spawnReason, groupData);
+     }
+ 
+diff --git a/net/minecraft/world/entity/animal/equine/Llama.java b/net/minecraft/world/entity/animal/equine/Llama.java
+index 0a9dcfc..9f5732d 100644
+--- a/net/minecraft/world/entity/animal/equine/Llama.java
++++ b/net/minecraft/world/entity/animal/equine/Llama.java
+@@ -67,6 +67,7 @@ import org.jspecify.annotations.Nullable;
+ 
+ public class Llama extends AbstractChestedHorse implements RangedAttackMob {
+     private static final int MAX_STRENGTH = 5;
++    private static final Llama.Variant[] VARIANTS = Llama.Variant.values();
+     private static final EntityDataAccessor<Integer> DATA_STRENGTH_ID = SynchedEntityData.defineId(Llama.class, EntityDataSerializers.INT);
+     private static final EntityDataAccessor<Integer> DATA_VARIANT_ID = SynchedEntityData.defineId(Llama.class, EntityDataSerializers.INT);
+     private static final EntityDimensions BABY_DIMENSIONS = EntityTypes.LLAMA
+@@ -360,7 +361,7 @@ public class Llama extends AbstractChestedHorse implements RangedAttackMob {
+         if (groupData instanceof Llama.LlamaGroupData) {
+             variant = ((Llama.LlamaGroupData)groupData).variant;
+         } else {
+-            variant = Util.getRandom(Llama.Variant.values(), random);
++            variant = Util.getRandom(VARIANTS, random);
+             groupData = new Llama.LlamaGroupData(variant);
+         }
+ 
+diff --git a/net/minecraft/world/entity/animal/feline/Cat.java b/net/minecraft/world/entity/animal/feline/Cat.java
+index 3414d95..fba0a13 100644
+--- a/net/minecraft/world/entity/animal/feline/Cat.java
++++ b/net/minecraft/world/entity/animal/feline/Cat.java
+@@ -1,5 +1,6 @@
+ package net.minecraft.world.entity.animal.feline;
+ 
++import com.mojang.serialization.Codec;
+ import java.util.function.Predicate;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Holder;
+@@ -79,6 +80,7 @@ public class Cat extends TamableAnimal {
+     private static final EntityDataAccessor<Boolean> IS_LYING = SynchedEntityData.defineId(Cat.class, EntityDataSerializers.BOOLEAN);
+     private static final EntityDataAccessor<Boolean> RELAX_STATE_ONE = SynchedEntityData.defineId(Cat.class, EntityDataSerializers.BOOLEAN);
+     private static final EntityDataAccessor<Integer> DATA_COLLAR_COLOR = SynchedEntityData.defineId(Cat.class, EntityDataSerializers.INT);
++    private static final Codec<ResourceKey<CatSoundVariant>> SOUND_VARIANT_CODEC = ResourceKey.codec(Registries.CAT_SOUND_VARIANT);
+     private static final EntityDataAccessor<Holder<CatSoundVariant>> DATA_SOUND_VARIANT_ID = SynchedEntityData.defineId(
+         Cat.class, EntityDataSerializers.CAT_SOUND_VARIANT
+     );
+@@ -292,7 +294,7 @@ public class Cat extends TamableAnimal {
+         this.getSoundVariant()
+             .unwrapKey()
+             .ifPresent(
+-                soundVariant -> output.store("sound_variant", ResourceKey.codec(Registries.CAT_SOUND_VARIANT), (ResourceKey<CatSoundVariant>)soundVariant)
++                soundVariant -> output.store("sound_variant", SOUND_VARIANT_CODEC, (ResourceKey<CatSoundVariant>)soundVariant)
+             );
+         output.store("CollarColor", DyeColor.LEGACY_ID_CODEC, this.getCollarColor());
+     }
+@@ -301,7 +303,7 @@ public class Cat extends TamableAnimal {
+     protected void readAdditionalSaveData(final ValueInput input) {
+         super.readAdditionalSaveData(input);
+         VariantUtils.readVariant(input, Registries.CAT_VARIANT).ifPresent(this::setVariant);
+-        input.read("sound_variant", ResourceKey.codec(Registries.CAT_SOUND_VARIANT))
++        input.read("sound_variant", SOUND_VARIANT_CODEC)
+             .flatMap(soundVariant -> this.registryAccess().lookupOrThrow(Registries.CAT_SOUND_VARIANT).get((ResourceKey<CatSoundVariant>)soundVariant))
+             .ifPresent(this::setSoundVariant);
+         this.setCollarColor(input.read("CollarColor", DyeColor.LEGACY_ID_CODEC).orElse(DEFAULT_COLLAR_COLOR));
+diff --git a/net/minecraft/world/entity/animal/fish/Salmon.java b/net/minecraft/world/entity/animal/fish/Salmon.java
+index a001040..fcf3347 100644
+--- a/net/minecraft/world/entity/animal/fish/Salmon.java
++++ b/net/minecraft/world/entity/animal/fish/Salmon.java
+@@ -34,6 +34,11 @@ import org.jspecify.annotations.Nullable;
+ 
+ public class Salmon extends AbstractSchoolingFish {
+     private static final String TAG_TYPE = "type";
++    private static final WeightedList<Salmon.Variant> SPAWN_VARIANTS = WeightedList.<Salmon.Variant>builder()
++        .add(Salmon.Variant.SMALL, 30)
++        .add(Salmon.Variant.MEDIUM, 50)
++        .add(Salmon.Variant.LARGE, 15)
++        .build();
+     private static final EntityDataAccessor<Integer> DATA_TYPE = SynchedEntityData.defineId(Salmon.class, EntityDataSerializers.INT);
+ 
+     public Salmon(final EntityType<? extends Salmon> type, final Level level) {
+@@ -169,11 +174,7 @@ public class Salmon extends AbstractSchoolingFish {
+     public @Nullable SpawnGroupData finalizeSpawn(
+         final ServerLevelAccessor level, final DifficultyInstance difficulty, final EntitySpawnReason spawnReason, final @Nullable SpawnGroupData groupData
+     ) {
+-        WeightedList.Builder<Salmon.Variant> builder = WeightedList.builder();
+-        builder.add(Salmon.Variant.SMALL, 30);
+-        builder.add(Salmon.Variant.MEDIUM, 50);
+-        builder.add(Salmon.Variant.LARGE, 15);
+-        builder.build().getRandom(this.random).ifPresent(this::setVariant);
++        SPAWN_VARIANTS.getRandom(this.random).ifPresent(this::setVariant);
+         return super.finalizeSpawn(level, difficulty, spawnReason, groupData);
+     }
+ 
+diff --git a/net/minecraft/world/entity/animal/parrot/Parrot.java b/net/minecraft/world/entity/animal/parrot/Parrot.java
+index 3d80a83..2f4cdb9 100644
+--- a/net/minecraft/world/entity/animal/parrot/Parrot.java
++++ b/net/minecraft/world/entity/animal/parrot/Parrot.java
+@@ -75,6 +75,7 @@ import net.minecraft.world.phys.Vec3;
+ import org.jspecify.annotations.Nullable;
+ 
+ public class Parrot extends ShoulderRidingEntity {
++    private static final Parrot.Variant[] VARIANTS = Parrot.Variant.values();
+     private static final EntityDataAccessor<Integer> DATA_VARIANT_ID = SynchedEntityData.defineId(Parrot.class, EntityDataSerializers.INT);
+     private static final Predicate<Mob> NOT_PARROT_PREDICATE = new Predicate<Mob>() {
+         @Override
+@@ -232,7 +233,7 @@ public class Parrot extends ShoulderRidingEntity {
+     public @Nullable SpawnGroupData finalizeSpawn(
+         final ServerLevelAccessor level, final DifficultyInstance difficulty, final EntitySpawnReason spawnReason, @Nullable SpawnGroupData groupData
+     ) {
+-        this.setVariant(Util.getRandom(Parrot.Variant.values(), level.getRandom()));
++        this.setVariant(Util.getRandom(VARIANTS, level.getRandom()));
+         if (groupData == null) {
+             groupData = new AgeableMob.AgeableMobGroupData(false);
+         }
+diff --git a/net/minecraft/world/entity/animal/wolf/Wolf.java b/net/minecraft/world/entity/animal/wolf/Wolf.java
+index 1bd3c48..baed22c 100644
+--- a/net/minecraft/world/entity/animal/wolf/Wolf.java
++++ b/net/minecraft/world/entity/animal/wolf/Wolf.java
+@@ -1,5 +1,6 @@
+ package net.minecraft.world.entity.animal.wolf;
+ 
++import com.mojang.serialization.Codec;
+ import java.util.Optional;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Holder;
+@@ -95,6 +96,7 @@ public class Wolf extends TamableAnimal implements NeutralMob {
+     private static final EntityDataAccessor<Integer> DATA_COLLAR_COLOR = SynchedEntityData.defineId(Wolf.class, EntityDataSerializers.INT);
+     private static final EntityDataAccessor<Long> DATA_ANGER_END_TIME = SynchedEntityData.defineId(Wolf.class, EntityDataSerializers.LONG);
+     private static final EntityDataAccessor<Holder<WolfVariant>> DATA_VARIANT_ID = SynchedEntityData.defineId(Wolf.class, EntityDataSerializers.WOLF_VARIANT);
++    private static final Codec<ResourceKey<WolfSoundVariant>> SOUND_VARIANT_CODEC = ResourceKey.codec(Registries.WOLF_SOUND_VARIANT);
+     private static final EntityDataAccessor<Holder<WolfSoundVariant>> DATA_SOUND_VARIANT_ID = SynchedEntityData.defineId(
+         Wolf.class, EntityDataSerializers.WOLF_SOUND_VARIANT
+     );
+@@ -380,7 +382,7 @@ public class Wolf extends TamableAnimal implements NeutralMob {
+         this.getSoundVariant()
+             .unwrapKey()
+             .ifPresent(
+-                soundVariant -> output.store("sound_variant", ResourceKey.codec(Registries.WOLF_SOUND_VARIANT), (ResourceKey<WolfSoundVariant>)soundVariant)
++                soundVariant -> output.store("sound_variant", SOUND_VARIANT_CODEC, (ResourceKey<WolfSoundVariant>)soundVariant)
+             );
+     }
+ 
+@@ -394,7 +396,7 @@ public class Wolf extends TamableAnimal implements NeutralMob {
+         this.updatePathfinders(false);
+         // Purpur end - Configurable chance for wolves to spawn rabid
+         this.readPersistentAngerSaveData(this.level(), input);
+-        input.read("sound_variant", ResourceKey.codec(Registries.WOLF_SOUND_VARIANT))
++        input.read("sound_variant", SOUND_VARIANT_CODEC)
+             .flatMap(soundVariant -> this.registryAccess().lookupOrThrow(Registries.WOLF_SOUND_VARIANT).get((ResourceKey<WolfSoundVariant>)soundVariant))
+             .ifPresent(this::setSoundVariant);
+     }
+diff --git a/net/minecraft/world/entity/variant/PriorityProvider.java b/net/minecraft/world/entity/variant/PriorityProvider.java
+index acb944f..c09c85a 100644
+--- a/net/minecraft/world/entity/variant/PriorityProvider.java
++++ b/net/minecraft/world/entity/variant/PriorityProvider.java
+@@ -5,7 +5,6 @@ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
+ import java.util.ArrayList;
+ import java.util.Comparator;
+-import java.util.Iterator;
+ import java.util.List;
+ import java.util.Optional;
+ import java.util.function.Function;
+@@ -18,6 +17,12 @@ public interface PriorityProvider<Context, Condition extends PriorityProvider.Se
+     List<PriorityProvider.Selector<Context, Condition>> selectors();
+ 
+     static <C, T> Stream<T> select(final Stream<T> entries, final Function<T, PriorityProvider<C, ?>> extractor, final C context) {
++        return matchingEntries(entries, extractor, context).stream().map(PriorityProvider.UnpackedEntry::entry);
++    }
++
++    private static <C, T> List<PriorityProvider.UnpackedEntry<C, T>> matchingEntries(
++        final Stream<T> entries, final Function<T, PriorityProvider<C, ?>> extractor, final C context
++    ) {
+         List<PriorityProvider.UnpackedEntry<C, T>> unpackedEntries = new ArrayList<>();
+         entries.forEach(
+             entryx -> {
+@@ -36,29 +41,41 @@ public interface PriorityProvider<Context, Condition extends PriorityProvider.Se
+                 }
+             }
+         );
++        if (unpackedEntries.size() <= 1) {
++            if (!unpackedEntries.isEmpty() && !unpackedEntries.getFirst().condition.test(context)) {
++                unpackedEntries.clear();
++            }
++            return unpackedEntries;
++        }
++
+         unpackedEntries.sort(PriorityProvider.UnpackedEntry.HIGHEST_PRIORITY_FIRST);
+-        Iterator<PriorityProvider.UnpackedEntry<C, T>> iterator = unpackedEntries.iterator();
++        int matches = 0;
+         int highestMatchedPriority = Integer.MIN_VALUE;
+-
+-        while (iterator.hasNext()) {
+-            PriorityProvider.UnpackedEntry<C, T> entry = iterator.next();
++        for (int i = 0; i < unpackedEntries.size(); i++) {
++            PriorityProvider.UnpackedEntry<C, T> entry = unpackedEntries.get(i);
+             if (entry.priority < highestMatchedPriority) {
+-                iterator.remove();
+-            } else if (entry.condition.test(context)) {
++                break; // Sorted descending. Lower priorities must not evaluate their predicates.
++            }
++            if (entry.condition.test(context)) {
+                 highestMatchedPriority = entry.priority;
+-            } else {
+-                iterator.remove();
++                if (matches != i) {
++                    unpackedEntries.set(matches, entry);
++                }
++                matches++;
+             }
+         }
++        for (int i = unpackedEntries.size() - 1; i >= matches; i--) {
++            unpackedEntries.remove(i);
++        }
+ 
+-        return unpackedEntries.stream().map(PriorityProvider.UnpackedEntry::entry);
++        return unpackedEntries;
+     }
+ 
+     static <C, T> Optional<T> pick(
+         final Stream<T> entries, final Function<T, PriorityProvider<C, ?>> extractor, final RandomSource randomSource, final C context
+     ) {
+-        List<T> selected = select(entries, extractor, context).toList();
+-        return Util.getRandomSafe(selected, randomSource);
++        List<PriorityProvider.UnpackedEntry<C, T>> selected = matchingEntries(entries, extractor, context);
++        return selected.isEmpty() ? Optional.empty() : Optional.of(Util.getRandom(selected, randomSource).entry);
+     }
+ 
+     static <Context, Condition extends PriorityProvider.SelectorCondition<Context>> List<PriorityProvider.Selector<Context, Condition>> single(
