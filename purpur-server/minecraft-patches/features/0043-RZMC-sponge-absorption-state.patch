@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:57:02 +0500
+Subject: [PATCH] RZMC v0.22: Revalidate sponge absorption after Bukkit event
+
+Backport reference: https://github.com/PaperMC/Paper/commit/49db02fd (adapted to Purpur options)
+
+diff --git a/net/minecraft/world/level/block/SpongeBlock.java b/net/minecraft/world/level/block/SpongeBlock.java
+index 1c80119..f9828d4 100644
+--- a/net/minecraft/world/level/block/SpongeBlock.java
++++ b/net/minecraft/world/level/block/SpongeBlock.java
+@@ -91,29 +91,37 @@ public class SpongeBlock extends Block {
+             final org.bukkit.block.Block sponge = org.bukkit.craftbukkit.block.CraftBlock.at(level, startPos);
+ 
+             org.bukkit.event.block.SpongeAbsorbEvent event = new org.bukkit.event.block.SpongeAbsorbEvent(sponge, (java.util.List<org.bukkit.block.BlockState>) (java.util.List) snapshots);
+-            if (!event.callEvent()) {
++            if (!event.callEvent() || !level.getBlockState(startPos).is(this)) {
+                 return false;
+             }
+ 
+             for (org.bukkit.craftbukkit.block.CraftBlockState snapshot : snapshots) {
+-                BlockPos blockPos = snapshot.getPosition();
+-                BlockState state = level.getBlockState(blockPos);
+-                FluidState fluidState = level.getFluidState(blockPos);
+-
+-                if (!fluidState.is(FluidTags.WATER)) {
+-                } else if (state.getBlock() instanceof BucketPickup bucketPickup && !bucketPickup.pickupBlock(null, level, blockPos, state).isEmpty()) {
+-                } else if (state.getBlock() instanceof LiquidBlock) {
+-                } else if (state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT) || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS)) {
+-                    BlockEntity blockEntity = state.hasBlockEntity() ? level.getBlockEntity(blockPos) : null;
+-
+-                    if (snapshot.getHandle().isAir()) {
+-                        dropResources(state, level, blockPos, blockEntity);
++                final BlockPos blockPos = snapshot.getPosition();
++                final BlockState state = level.getBlockState(blockPos);
++                final FluidState fluidState = state.getFluidState();
++                final BlockState newState = snapshot.getHandle();
++                if (!fluidState.is(FluidTags.WATER)
++                    && (!level.purpurConfig.spongeAbsorbsLava || !fluidState.is(FluidTags.LAVA))
++                    && (!level.purpurConfig.spongeAbsorbsWaterFromMud || !state.is(Blocks.MUD))) {
++                    continue;
++                }
++                if (state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)) {
++                    if (newState.is(state.getBlock()) && newState.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)) {
++                        level.setBlock(blockPos, state.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED,
++                            newState.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)), snapshot.getFlags());
++                    } else if (state.getBlock() instanceof BucketPickup bucketPickup) {
++                        bucketPickup.pickupBlock(null, level, blockPos, state);
+                     }
++                    continue;
++                }
++                if (fluidState.is(FluidTags.WATER) && newState.isAir()
++                    && (state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT) || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS))) {
++                    dropResources(state, level, blockPos);
+                 }
+                 snapshot.place(snapshot.getFlags());
+             }
+ 
+-            return true;
++            return level.getBlockState(startPos).is(this);
+         }
+         return false;
+         // CraftBukkit end
