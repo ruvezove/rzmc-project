@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:30:40 +0500
+Subject: [PATCH] RZMC v0.71: Restore keyed boss bar persistence and progress
+
+Port from the previous RZMC source tree; original patches: 0408-RZMC-Astra-W125.patch
+
+diff --git a/net/minecraft/server/bossevents/CustomBossEvent.java b/net/minecraft/server/bossevents/CustomBossEvent.java
+index f080d8f..ba3ec6e 100644
+--- a/net/minecraft/server/bossevents/CustomBossEvent.java
++++ b/net/minecraft/server/bossevents/CustomBossEvent.java
+@@ -4,6 +4,7 @@ import com.google.common.collect.Sets;
+ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
+ import java.util.Collection;
++import java.util.Optional;
+ import java.util.Set;
+ import java.util.UUID;
+ import net.minecraft.core.UUIDUtil;
+@@ -162,6 +163,7 @@ public class CustomBossEvent extends ServerBossEvent {
+         event.setVisible(packed.visible);
+         event.setValue(packed.value);
+         event.setMax(packed.max);
++        packed.rzmcProgress.ifPresent(event::setProgress);
+         event.setColor(packed.color);
+         event.setOverlay(packed.overlay);
+         event.setDarkenScreen(packed.darkenScreen);
+@@ -182,10 +184,21 @@ public class CustomBossEvent extends ServerBossEvent {
+             this.shouldDarkenScreen(),
+             this.shouldPlayBossMusic(),
+             this.shouldCreateWorldFog(),
+-            this.players.isEmpty() ? Set.of() : Set.copyOf(this.players)
++            this.players.isEmpty() ? Set.of() : Set.copyOf(this.players),
++            this.progressOverride()
+         );
+     }
+ 
++    // Bukkit can set a fraction independently of the integer command state.
++    // Leave native bars unchanged and let setValue/setMax resume normal control.
++    private Optional<Float> progressOverride() {
++        float progress = this.getProgress();
++        if (progress >= 0.0F && progress <= 1.0F && progress != Mth.clamp((float)this.value / this.max, 0.0F, 1.0F)) {
++            return Optional.of(progress);
++        }
++        return Optional.empty();
++    }
++
+     public void onPlayerConnect(final ServerPlayer player) {
+         if (this.players.contains(player.getUUID())) {
+             this.addPlayer(player);
+@@ -211,8 +224,16 @@ public class CustomBossEvent extends ServerBossEvent {
+         boolean darkenScreen,
+         boolean playBossMusic,
+         boolean createWorldFog,
+-        Set<UUID> players
++        Set<UUID> players,
++        Optional<Float> rzmcProgress
+     ) {
++        public Packed(
++            Component name, boolean visible, int value, int max, BossEvent.BossBarColor color, BossEvent.BossBarOverlay overlay,
++            boolean darkenScreen, boolean playBossMusic, boolean createWorldFog, Set<UUID> players
++        ) {
++            this(name, visible, value, max, color, overlay, darkenScreen, playBossMusic, createWorldFog, players, Optional.empty());
++        }
++
+         public static final Codec<CustomBossEvent.Packed> CODEC = RecordCodecBuilder.create(
+             i -> i.group(
+                     ComponentSerialization.CODEC.fieldOf("Name").forGetter(CustomBossEvent.Packed::name),
+@@ -224,7 +245,8 @@ public class CustomBossEvent extends ServerBossEvent {
+                     Codec.BOOL.optionalFieldOf("DarkenScreen", false).forGetter(CustomBossEvent.Packed::darkenScreen),
+                     Codec.BOOL.optionalFieldOf("PlayBossMusic", false).forGetter(CustomBossEvent.Packed::playBossMusic),
+                     Codec.BOOL.optionalFieldOf("CreateWorldFog", false).forGetter(CustomBossEvent.Packed::createWorldFog),
+-                    UUIDUtil.CODEC_SET.optionalFieldOf("Players", Set.of()).forGetter(CustomBossEvent.Packed::players)
++                    UUIDUtil.CODEC_SET.optionalFieldOf("Players", Set.of()).forGetter(CustomBossEvent.Packed::players),
++                    Codec.floatRange(0.0F, 1.0F).lenientOptionalFieldOf("RZMCProgress").forGetter(CustomBossEvent.Packed::rzmcProgress)
+                 )
+                 .apply(i, CustomBossEvent.Packed::new)
+         );

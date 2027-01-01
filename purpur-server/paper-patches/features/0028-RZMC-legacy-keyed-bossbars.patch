@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:30:40 +0500
+Subject: [PATCH] RZMC v0.71: Restore keyed boss bar persistence and progress
+
+Port from the previous RZMC source tree; original patches: 0407-RZMC-Astra-W126.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/boss/CraftBossBar.java b/src/main/java/org/bukkit/craftbukkit/boss/CraftBossBar.java
+index f499c02b2..8cc4bd5b6 100644
+--- a/src/main/java/org/bukkit/craftbukkit/boss/CraftBossBar.java
++++ b/src/main/java/org/bukkit/craftbukkit/boss/CraftBossBar.java
+@@ -7,7 +7,6 @@ import java.util.List;
+ import java.util.Map;
+ import java.util.function.Consumer;
+ import java.util.function.Supplier;
+-import net.minecraft.network.protocol.game.ClientboundBossEventPacket;
+ import net.minecraft.server.level.ServerBossEvent;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.util.Mth;
+@@ -91,8 +90,7 @@ public class CraftBossBar implements BossBar {
+ 
+     @Override
+     public void setTitle(String title) {
+-        this.handle.name = CraftChatMessage.fromString(title, true)[0];
+-        this.handle.broadcast(ClientboundBossEventPacket::createUpdateNamePacket);
++        this.handle.setName(CraftChatMessage.fromString(title, true)[0]);
+     }
+ 
+     @Override
+@@ -102,8 +100,7 @@ public class CraftBossBar implements BossBar {
+ 
+     @Override
+     public void setColor(BarColor color) {
+-        this.handle.color = this.convertColor(color);
+-        this.handle.broadcast(ClientboundBossEventPacket::createUpdateStylePacket);
++        this.handle.setColor(this.convertColor(color));
+     }
+ 
+     @Override
+@@ -113,8 +110,7 @@ public class CraftBossBar implements BossBar {
+ 
+     @Override
+     public void setStyle(BarStyle style) {
+-        this.handle.overlay = this.convertStyle(style);
+-        this.handle.broadcast(ClientboundBossEventPacket::createUpdateStylePacket);
++        this.handle.setOverlay(this.convertStyle(style));
+     }
+ 
+     @Override
