@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:01:09 +0500
+Subject: [PATCH] RZMC v0.26: Keep ray traversal increments finite
+
+Backport reference: https://github.com/PaperMC/Paper/commit/d4f73431 (26.3 BlockGetter only)
+
+diff --git a/net/minecraft/world/level/BlockGetter.java b/net/minecraft/world/level/BlockGetter.java
+index 2a4c928..5233669 100644
+--- a/net/minecraft/world/level/BlockGetter.java
++++ b/net/minecraft/world/level/BlockGetter.java
+@@ -173,9 +173,9 @@ public interface BlockGetter extends LevelHeightAccessor {
+         int signX = Mth.sign(dx);
+         int signY = Mth.sign(dy);
+         int signZ = Mth.sign(dz);
+-        double tDeltaX = signX == 0 ? Double.MAX_VALUE : signX / dx;
+-        double tDeltaY = signY == 0 ? Double.MAX_VALUE : signY / dy;
+-        double tDeltaZ = signZ == 0 ? Double.MAX_VALUE : signZ / dz;
++        double tDeltaX = signX == 0 ? Double.MAX_VALUE : Math.min(signX / dx, Double.MAX_VALUE); // Paper - prevent infinity
++        double tDeltaY = signY == 0 ? Double.MAX_VALUE : Math.min(signY / dy, Double.MAX_VALUE); // Paper - prevent infinity
++        double tDeltaZ = signZ == 0 ? Double.MAX_VALUE : Math.min(signZ / dz, Double.MAX_VALUE); // Paper - prevent infinity
+         double tX = tDeltaX * (signX > 0 ? 1.0 - Mth.frac(fromX) : Mth.frac(fromX));
+         double tY = tDeltaY * (signY > 0 ? 1.0 - Mth.frac(fromY) : Mth.frac(fromY));
+         double tZ = tDeltaZ * (signZ > 0 ? 1.0 - Mth.frac(fromZ) : Mth.frac(fromZ));
