@@ -51,9 +51,16 @@ public class CompassTask extends BossBarTask {
     @Override
     void updateBossBar(BossBar bossbar, Player player) {
         float yaw = player.getLocation().getYaw();
-        int length = PurpurConfig.commandCompassBarTitle.length();
+        String title = PurpurConfig.commandCompassBarTitle;
+        if (title == null || title.length() < 50) {
+            bossbar.name(Component.text(title == null ? "" : title));
+            return;
+        }
+        int length = title.length();
         int pos = (int) ((normalize(yaw) * (length / 720F)) + (length / 2F));
-        bossbar.name(Component.text(PurpurConfig.commandCompassBarTitle.substring(pos - 25, pos + 25)));
+        // At -180 degrees a 100-character title can round to 24.999998.
+        pos = Math.clamp(pos, 25, length - 25);
+        bossbar.name(Component.text(title.substring(pos - 25, pos + 25)));
     }
 
     private float normalize(float yaw) {

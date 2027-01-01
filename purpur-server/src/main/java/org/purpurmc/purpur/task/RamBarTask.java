@@ -9,14 +9,12 @@ import org.purpurmc.purpur.PurpurConfig;
 
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryUsage;
+import java.util.function.BiConsumer;
 
 public class RamBarTask extends BossBarTask {
     private static RamBarTask instance;
-    private long allocated = 0L;
-    private long used = 0L;
-    private long xmx = 0L;
-    private long xms = 0L;
-    private float percent = 0F;
+    private static final MemoryUsage EMPTY = new MemoryUsage(0L, 0L, 0L, 0L);
+    private volatile MemoryUsage heap = EMPTY;
     private int tick = 0;
 
     public static RamBarTask instance() {
@@ -28,20 +26,42 @@ public class RamBarTask extends BossBarTask {
 
     @Override
     BossBar createBossBar() {
-        return BossBar.bossBar(Component.text(""), 0.0F, instance().getBossBarColor(), PurpurConfig.commandRamBarProgressOverlay);
+        return BossBar.bossBar(Component.text(""), 0.0F, getBossBarColor(instance().getPercent()), PurpurConfig.commandRamBarProgressOverlay);
     }
 
     @Override
     void updateBossBar(BossBar bossbar, Player player) {
-        bossbar.progress(getBossBarProgress());
-        bossbar.color(getBossBarColor());
-        bossbar.name(MiniMessage.miniMessage().deserialize(PurpurConfig.commandRamBarTitle,
-                Placeholder.component("allocated", format(this.allocated)),
-                Placeholder.component("used", format(this.used)),
-                Placeholder.component("xmx", format(this.xmx)),
-                Placeholder.component("xms", format(this.xms)),
-                Placeholder.unparsed("percent", ((int) (this.percent * 100)) + "%")
-        ));
+        MemoryUsage sample = this.heap;
+        float percent = percent(sample);
+        bossbar.progress(percent);
+        bossbar.color(getBossBarColor(percent));
+        bossbar.name(title(sample, percent));
+    }
+
+    @Override
+    BiConsumer<BossBar, Player> createUpdater() {
+        if (getClass() != RamBarTask.class) {
+            return super.createUpdater();
+        }
+        MemoryUsage sample = this.heap;
+        float percent = percent(sample);
+        BossBar.Color color = getBossBarColor(percent);
+        Component title = title(sample, percent);
+        return (bar, player) -> {
+            bar.progress(percent);
+            bar.color(color);
+            bar.name(title);
+        };
+    }
+
+    private Component title(MemoryUsage sample, float percent) {
+        return MiniMessage.miniMessage().deserialize(PurpurConfig.commandRamBarTitle,
+                Placeholder.component("allocated", formatValue(sample.getCommitted(), percent)),
+                Placeholder.component("used", formatValue(sample.getUsed(), percent)),
+                Placeholder.component("xmx", formatValue(sample.getMax(), percent)),
+                Placeholder.component("xms", formatValue(sample.getInit(), percent)),
+                Placeholder.unparsed("percent", ((int) (percent * 100)) + "%")
+        );
     }
 
     @Override
@@ -51,25 +71,19 @@ public class RamBarTask extends BossBarTask {
         }
         this.tick = 0;
 
-        MemoryUsage heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
-
-        this.allocated = heap.getCommitted();
-        this.used = heap.getUsed();
-        this.xmx = heap.getMax();
-        this.xms = heap.getInit();
-        this.percent = Math.max(Math.min((float) this.used / this.xmx, 1.0F), 0.0F);
-
+        // These values are also exposed through the public getters when no one is watching.
+        this.heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
         super.run();
     }
 
-    private float getBossBarProgress() {
-        return this.percent;
+    private static float percent(MemoryUsage sample) {
+        return sample == EMPTY ? 0.0F : Math.max(Math.min((float) sample.getUsed() / sample.getMax(), 1.0F), 0.0F);
     }
 
-    private BossBar.Color getBossBarColor() {
-        if (this.percent < 0.5F) {
+    private static BossBar.Color getBossBarColor(float percent) {
+        if (percent < 0.5F) {
             return PurpurConfig.commandRamBarProgressColorGood;
-        } else if (this.percent < 0.75F) {
+        } else if (percent < 0.75F) {
             return PurpurConfig.commandRamBarProgressColorMedium;
         } else {
             return PurpurConfig.commandRamBarProgressColorLow;
@@ -77,10 +91,18 @@ public class RamBarTask extends BossBarTask {
     }
 
     public Component format(long v) {
+        return format(v, getPercent());
+    }
+
+    private Component formatValue(long v, float percent) {
+        return getClass() == RamBarTask.class ? format(v, percent) : format(v);
+    }
+
+    private static Component format(long v, float percent) {
         String color;
-        if (this.percent < 0.60F) {
+        if (percent < 0.60F) {
             color = PurpurConfig.commandRamBarTextColorGood;
-        } else if (this.percent < 0.85F) {
+        } else if (percent < 0.85F) {
             color = PurpurConfig.commandRamBarTextColorMedium;
         } else {
             color = PurpurConfig.commandRamBarTextColorLow;
@@ -96,22 +118,22 @@ public class RamBarTask extends BossBarTask {
     }
 
     public long getAllocated() {
-        return this.allocated;
+        return this.heap.getCommitted();
     }
 
     public long getUsed() {
-        return this.used;
+        return this.heap.getUsed();
     }
 
     public long getXmx() {
-        return this.xmx;
+        return this.heap.getMax();
     }
 
     public long getXms() {
-        return this.xms;
+        return this.heap.getInit();
     }
 
     public float getPercent() {
-        return this.percent;
+        return percent(this.heap);
     }
 }
