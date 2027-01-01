@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:34:04 +0500
+Subject: [PATCH] RZMC v0.79: Optimize text alignment and color formatting
+
+Port from the previous RZMC source tree; original patches: 0420-RZMC-Astra-W092.patch
+
+diff --git a/net/minecraft/network/chat/TextColor.java b/net/minecraft/network/chat/TextColor.java
+index 6fd2aee..bd502b5 100644
+--- a/net/minecraft/network/chat/TextColor.java
++++ b/net/minecraft/network/chat/TextColor.java
+@@ -4,13 +4,14 @@ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.DataResult;
+ import com.mojang.serialization.Lifecycle;
+ import java.util.HashMap;
+-import java.util.Locale;
++import java.util.HexFormat;
+ import java.util.Map;
+ import net.minecraft.ChatFormatting;
+ import org.jspecify.annotations.Nullable;
+ 
+ public final class TextColor {
+     private static final String CUSTOM_COLOR_PREFIX = "#";
++    private static final HexFormat RGB_FORMAT = HexFormat.of().withUpperCase();
+     public static final Codec<TextColor> CODEC = Codec.STRING.comapFlatMap(TextColor::parseColor, TextColor::serialize);
+     private static final Map<String, TextColor> NAMED_COLORS = new HashMap<>();
+     public static final TextColor BLACK = named("black", 0);
+@@ -57,7 +58,7 @@ public final class TextColor {
+     }
+ 
+     private String formatValue() {
+-        return String.format(Locale.ROOT, "#%06X", this.value);
++        return CUSTOM_COLOR_PREFIX + RGB_FORMAT.toHexDigits(this.value, 6);
+     }
+ 
+     @Override

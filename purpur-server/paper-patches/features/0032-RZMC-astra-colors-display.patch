@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:34:04 +0500
+Subject: [PATCH] RZMC v0.79: Optimize text alignment and color formatting
+
+Port from the previous RZMC source tree; original patches: 0417-RZMC-Astra-W202.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftTextDisplay.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftTextDisplay.java
+index 36b40c847..84305dfd8 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftTextDisplay.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftTextDisplay.java
+@@ -114,21 +114,17 @@ public class CraftTextDisplay extends CraftDisplay implements TextDisplay {
+     public void setAlignment(TextAlignment alignment) {
+         Preconditions.checkArgument(alignment != null, "Alignment cannot be null");
+ 
+-        switch (alignment) {
+-            case LEFT:
+-                this.setFlag(Display.TextDisplay.FLAG_ALIGN_LEFT, true);
+-                this.setFlag(Display.TextDisplay.FLAG_ALIGN_RIGHT, false);
+-                break;
+-            case RIGHT:
+-                this.setFlag(Display.TextDisplay.FLAG_ALIGN_LEFT, false);
+-                this.setFlag(Display.TextDisplay.FLAG_ALIGN_RIGHT, true);
+-                break;
+-            case CENTER:
+-                this.setFlag(Display.TextDisplay.FLAG_ALIGN_LEFT, false);
+-                this.setFlag(Display.TextDisplay.FLAG_ALIGN_RIGHT, false);
+-                break;
+-            default:
+-                throw new IllegalArgumentException("Unknown alignment " + alignment);
++        int bits = switch (alignment) {
++            case LEFT -> Display.TextDisplay.FLAG_ALIGN_LEFT;
++            case RIGHT -> Display.TextDisplay.FLAG_ALIGN_RIGHT;
++            case CENTER -> 0;
++        };
++        Display.TextDisplay display = this.getHandle();
++        byte current = display.getFlags();
++        int mask = Display.TextDisplay.FLAG_ALIGN_LEFT | Display.TextDisplay.FLAG_ALIGN_RIGHT;
++        byte updated = (byte) ((current & ~mask) | bits);
++        if (updated != current) {
++            display.setFlags(updated);
+         }
+     }
+ 
