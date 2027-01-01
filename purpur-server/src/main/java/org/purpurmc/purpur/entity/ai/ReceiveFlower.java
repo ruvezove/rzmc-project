@@ -86,7 +86,7 @@ public class ReceiveFlower extends Goal {
     }
 
     private void removeFlower(ServerPlayer player, InteractionHand hand) {
-        player.setItemInHand(hand, ItemStack.EMPTY);
+        player.getItemInHand(hand).shrink(1);
     }
 
     private boolean isPoppy(ItemStack item) {

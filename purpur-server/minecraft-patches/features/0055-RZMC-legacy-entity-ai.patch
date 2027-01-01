@@ -1,0 +1,287 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:19:57 +0500
+Subject: [PATCH] RZMC v0.36: Restore entity AI navigation and projectile fixes
+
+Port from the previous RZMC source tree; original patches: 0029-RZMC-actors.patch
+
+diff --git a/net/minecraft/world/entity/ai/behavior/ShowTradesToPlayer.java b/net/minecraft/world/entity/ai/behavior/ShowTradesToPlayer.java
+index 963ea88..d3da0d9 100644
+--- a/net/minecraft/world/entity/ai/behavior/ShowTradesToPlayer.java
++++ b/net/minecraft/world/entity/ai/behavior/ShowTradesToPlayer.java
+@@ -30,6 +30,7 @@ public class ShowTradesToPlayer extends Behavior<Villager> {
+ 
+     @Override
+     public boolean checkExtraStartConditions(final ServerLevel level, final Villager body) {
++        if (!body.level().purpurConfig.villagerDisplayTradeItem) return false; // RZMC - Do not start the disabled trade display behavior
+         Brain<?> brain = body.getBrain();
+         if (brain.getMemory(MemoryModuleType.INTERACTION_TARGET).isEmpty()) {
+             return false;
+diff --git a/net/minecraft/world/entity/ai/goal/GoalSelector.java b/net/minecraft/world/entity/ai/goal/GoalSelector.java
+index 0439543..5fcba4a 100644
+--- a/net/minecraft/world/entity/ai/goal/GoalSelector.java
++++ b/net/minecraft/world/entity/ai/goal/GoalSelector.java
+@@ -91,7 +91,9 @@ public class GoalSelector {
+             }
+         }
+ 
+-        this.lockedFlags.entrySet().removeIf(entry -> !entry.getValue().isRunning());
++        if (!this.lockedFlags.isEmpty()) {
++            this.lockedFlags.entrySet().removeIf(entry -> !entry.getValue().isRunning());
++        }
+         profiler.pop();
+         profiler.push("goalUpdate");
+ 
+diff --git a/net/minecraft/world/entity/ai/goal/LlamaFollowCaravanGoal.java b/net/minecraft/world/entity/ai/goal/LlamaFollowCaravanGoal.java
+index c53457b..4d91776 100644
+--- a/net/minecraft/world/entity/ai/goal/LlamaFollowCaravanGoal.java
++++ b/net/minecraft/world/entity/ai/goal/LlamaFollowCaravanGoal.java
+@@ -67,7 +67,7 @@ public class LlamaFollowCaravanGoal extends Goal {
+             }
+ 
+             this.llama.joinCaravan(closest);
+-            return true;
++            return this.llama.getCaravanHead() == closest;
+         } else {
+             return false;
+         }
+diff --git a/net/minecraft/world/entity/ai/sensing/GolemSensor.java b/net/minecraft/world/entity/ai/sensing/GolemSensor.java
+index 6bdc94f..c7f6919 100644
+--- a/net/minecraft/world/entity/ai/sensing/GolemSensor.java
++++ b/net/minecraft/world/entity/ai/sensing/GolemSensor.java
+@@ -25,6 +25,18 @@ public class GolemSensor extends Sensor<LivingEntity> {
+         checkForNearbyGolem(body);
+     }
+ 
++    private static boolean containsGolem(List<LivingEntity> entities) {
++        if (!(entities instanceof java.util.RandomAccess)) {
++            return entities.stream().anyMatch(entity -> entity.is(EntityTypes.IRON_GOLEM));
++        }
++        for (int i = 0, size = entities.size(); i < size; i++) {
++            if (entities.get(i).is(EntityTypes.IRON_GOLEM)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     @Override
+     public Set<MemoryModuleType<?>> requires() {
+         return Set.of(MemoryModuleType.NEAREST_LIVING_ENTITIES, MemoryModuleType.GOLEM_DETECTED_RECENTLY);
+@@ -33,7 +45,7 @@ public class GolemSensor extends Sensor<LivingEntity> {
+     public static void checkForNearbyGolem(final LivingEntity body) {
+         Optional<List<LivingEntity>> livingEntitiesMemory = body.getBrain().getMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES);
+         if (!livingEntitiesMemory.isEmpty()) {
+-            boolean golemPresent = livingEntitiesMemory.get().stream().anyMatch(entity -> entity.is(EntityTypes.IRON_GOLEM));
++            boolean golemPresent = containsGolem(livingEntitiesMemory.get());
+             if (golemPresent) {
+                 golemDetected(body);
+             }
+diff --git a/net/minecraft/world/entity/ai/sensing/NearestItemSensor.java b/net/minecraft/world/entity/ai/sensing/NearestItemSensor.java
+index 8aeea55..f39ae2f 100644
+--- a/net/minecraft/world/entity/ai/sensing/NearestItemSensor.java
++++ b/net/minecraft/world/entity/ai/sensing/NearestItemSensor.java
+@@ -25,6 +25,13 @@ public class NearestItemSensor extends Sensor<Mob> {
+     protected void doTick(final ServerLevel level, final Mob body) {
+         Brain<?> brain = body.getBrain();
+         List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, body.getBoundingBox().inflate(32.0, 16.0, 32.0), item -> item.closerThan(body, MAX_DISTANCE_TO_WANTED_ITEM) && body.wantsToPickUp(level, item.getItem())); // Paper - Perf: Move predicate into getEntities
++        // Keep the normal sort for other mobs, custom lists and larger groups.
++        if (items.size() <= 3 && items.getClass() == java.util.ArrayList.class
++            && body.getClass() == net.minecraft.world.entity.animal.allay.Allay.class
++            && brain.getClass() == Brain.class && level.getClass() == ServerLevel.class) {
++            brain.setMemory(MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM, nearestVisible(body, items));
++            return;
++        }
+         items.sort(Comparator.comparingDouble(body::distanceToSqr));
+         // Paper start - Perf: remove streams from hot code
+         ItemEntity nearest = null;
+@@ -37,4 +44,48 @@ public class NearestItemSensor extends Sensor<Mob> {
+         brain.setMemory(MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM, Optional.ofNullable(nearest));
+         // Paper end - Perf: remove streams from hot code
+     }
++
++    private static @org.jspecify.annotations.Nullable ItemEntity nearestVisible(Mob mob, List<ItemEntity> items) {
++        if (items.isEmpty()) {
++            return null;
++        }
++        ItemEntity first = items.getFirst();
++        if (items.size() == 1) {
++            return mob.hasLineOfSight(first) ? first : null;
++        }
++        ItemEntity second = items.get(1);
++        double a = mob.distanceToSqr(first);
++        double b = mob.distanceToSqr(second);
++        // Strict comparisons preserve the original encounter order for equal distances.
++        if (Double.compare(a, b) > 0) {
++            ItemEntity tmp = first;
++            first = second;
++            second = tmp;
++            double distance = a;
++            a = b;
++            b = distance;
++        }
++        ItemEntity third = null;
++        if (items.size() == 3) {
++            third = items.get(2);
++            double c = mob.distanceToSqr(third);
++            if (Double.compare(b, c) > 0) {
++                ItemEntity tmp = third;
++                third = second;
++                if (Double.compare(a, c) > 0) {
++                    second = first;
++                    first = tmp;
++                } else {
++                    second = tmp;
++                }
++            }
++        }
++        if (mob.hasLineOfSight(first)) {
++            return first;
++        }
++        if (mob.hasLineOfSight(second)) {
++            return second;
++        }
++        return third != null && mob.hasLineOfSight(third) ? third : null;
++    }
+ }
+diff --git a/net/minecraft/world/entity/animal/cow/AbstractCow.java b/net/minecraft/world/entity/animal/cow/AbstractCow.java
+index 7237075..6120516 100644
+--- a/net/minecraft/world/entity/animal/cow/AbstractCow.java
++++ b/net/minecraft/world/entity/animal/cow/AbstractCow.java
+@@ -165,7 +165,9 @@ public abstract class AbstractCow extends Animal {
+         if (org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTransformEvent(this, mooshroom, org.bukkit.event.entity.EntityTransformEvent.TransformReason.INFECTION).isCancelled()) {
+             return InteractionResult.PASS;
+         }
+-        this.level().addFreshEntity(mooshroom);
++        if (!this.level().addFreshEntity(mooshroom)) {
++            return InteractionResult.PASS;
++        }
+         this.remove(RemovalReason.DISCARDED, org.bukkit.event.entity.EntityRemoveEvent.Cause.DISCARD);
+         if (!player.getAbilities().instabuild) {
+             stack.shrink(1);
+diff --git a/net/minecraft/world/entity/animal/fox/Fox.java b/net/minecraft/world/entity/animal/fox/Fox.java
+index 7c57f00..341285b 100644
+--- a/net/minecraft/world/entity/animal/fox/Fox.java
++++ b/net/minecraft/world/entity/animal/fox/Fox.java
+@@ -446,10 +446,7 @@ public class Fox extends Animal {
+             this.setAge(-24000);
+         }
+ 
+-        if (level instanceof ServerLevel) {
+-            this.setTargetGoals();
+-        }
+-
++        // setVariant has already installed the goals for this variant.
+         this.populateDefaultEquipmentSlots(level.getRandom(), difficulty);
+         return super.finalizeSpawn(level, difficulty, spawnReason, groupData);
+     }
+@@ -546,9 +543,6 @@ public class Fox extends Animal {
+         this.setVariant(input.read("Type", Fox.Variant.CODEC).orElse(Fox.Variant.DEFAULT));
+         this.setSitting(input.getBooleanOr("Sitting", false), false); // Paper - Add EntityToggleSitEvent
+         this.setIsCrouching(input.getBooleanOr("Crouching", false));
+-        if (this.level() instanceof ServerLevel) {
+-            this.setTargetGoals();
+-        }
+     }
+ 
+     private void clearTrusted() {
+diff --git a/net/minecraft/world/entity/npc/villager/Villager.java b/net/minecraft/world/entity/npc/villager/Villager.java
+index b7d5037..ee5af47 100644
+--- a/net/minecraft/world/entity/npc/villager/Villager.java
++++ b/net/minecraft/world/entity/npc/villager/Villager.java
+@@ -228,6 +228,10 @@ public class Villager extends AbstractVillager implements VillagerDataHolder, Re
+             return false;
+         }
+         net.minecraft.world.level.block.Block bottom = state.getBlock();
++        if (bottom instanceof net.minecraft.world.level.block.FenceGateBlock && state.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)) {
++            net.minecraft.world.level.block.Block top = this.level().getBlockState(pos.above()).getBlock();
++            return !top.hasCollision;
++        }
+         if (bottom instanceof net.minecraft.world.level.block.FenceBlock ||
+             bottom instanceof net.minecraft.world.level.block.FenceGateBlock ||
+             bottom instanceof net.minecraft.world.level.block.WallBlock) {
+diff --git a/net/minecraft/world/entity/projectile/throwableitemprojectile/Snowball.java b/net/minecraft/world/entity/projectile/throwableitemprojectile/Snowball.java
+index fdf11fa..cf5b370 100644
+--- a/net/minecraft/world/entity/projectile/throwableitemprojectile/Snowball.java
++++ b/net/minecraft/world/entity/projectile/throwableitemprojectile/Snowball.java
+@@ -70,7 +70,7 @@ public class Snowball extends ThrowableItemProjectile {
+ 
+             net.minecraft.world.level.block.state.BlockState blockState = this.level().getBlockState(pos);
+ 
+-            if (this.level().purpurConfig.snowballExtinguishesFire && this.level().getBlockState(relativePos).is(net.minecraft.world.level.block.Blocks.FIRE)) {
++            if (this.level().purpurConfig.snowballExtinguishesFire && this.level().getBlockState(relativePos).is(net.minecraft.tags.BlockTags.FIRE)) {
+                 if (org.bukkit.craftbukkit.event.CraftEventFactory.callEntityChangeBlockEvent(this, relativePos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState())) {
+                     this.level().removeBlock(relativePos, false);
+                 }
+diff --git a/net/minecraft/world/level/pathfinder/PathFinder.java b/net/minecraft/world/level/pathfinder/PathFinder.java
+index b903ae0..253fe64 100644
+--- a/net/minecraft/world/level/pathfinder/PathFinder.java
++++ b/net/minecraft/world/level/pathfinder/PathFinder.java
+@@ -2,6 +2,7 @@ package net.minecraft.world.level.pathfinder;
+ 
+ import com.google.common.collect.Lists;
+ import com.google.common.collect.Sets;
++import java.util.Collections;
+ import java.util.Comparator;
+ import java.util.HashSet;
+ import java.util.List;
+@@ -52,6 +53,7 @@ public class PathFinder {
+         this.nodeEvaluator.prepare(level, entity);
+         Node from = this.nodeEvaluator.getStart();
+         if (from == null) {
++            this.nodeEvaluator.done();
+             return null;
+         }
+ 
+@@ -180,13 +182,14 @@ public class PathFinder {
+     private Path reconstructPath(final Node closest, final BlockPos target, final boolean reached) {
+         List<Node> nodes = Lists.newArrayList();
+         Node node = closest;
+-        nodes.add(0, node);
++        nodes.add(node);
+ 
+         while (node.cameFrom != null) {
+             node = node.cameFrom;
+-            nodes.add(0, node);
++            nodes.add(node);
+         }
+ 
++        Collections.reverse(nodes);
+         return new Path(nodes, target, reached);
+     }
+ }
+diff --git a/net/minecraft/world/level/pathfinder/SwimNodeEvaluator.java b/net/minecraft/world/level/pathfinder/SwimNodeEvaluator.java
+index e555584..6191153 100644
+--- a/net/minecraft/world/level/pathfinder/SwimNodeEvaluator.java
++++ b/net/minecraft/world/level/pathfinder/SwimNodeEvaluator.java
+@@ -118,8 +118,8 @@ public class SwimNodeEvaluator extends NodeEvaluator {
+                 for (int zz = z; zz < z + this.entityDepth; zz++) {
+                     BlockState blockState = context.getBlockState(pos.set(xx, yy, zz));
+                     FluidState fluidState = blockState.getFluidState();
+-                    BlockState belowState = context.getBlockState(pos.below());
+-                    if (fluidState.isEmpty() && belowState.isPathfindable(PathComputationType.WATER) && blockState.isAir()) {
++                    if (fluidState.isEmpty() && context.getBlockState(pos.below()).isPathfindable(PathComputationType.WATER)
++                        && blockState.isAir()) {
+                         return PathType.BREACH;
+                     }
+ 
+diff --git a/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java b/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java
+index f576c56..a1c6762 100644
+--- a/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java
++++ b/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java
+@@ -372,7 +372,14 @@ public class WalkNodeEvaluator extends NodeEvaluator {
+     }
+ 
+     protected PathType getCachedPathType(final int x, final int y, final int z) {
+-        return this.pathTypesByPosCacheByMob.computeIfAbsent(BlockPos.asLong(x, y, z), k -> this.getPathTypeOfMob(this.currentContext, x, y, z, this.mob));
++        final long key = BlockPos.asLong(x, y, z);
++        if (this.pathTypesByPosCacheByMob.defaultReturnValue() == null) {
++            final PathType cached = this.pathTypesByPosCacheByMob.get(key);
++            if (cached != null) {
++                return cached;
++            }
++        }
++        return this.pathTypesByPosCacheByMob.computeIfAbsent(key, k -> this.getPathTypeOfMob(this.currentContext, x, y, z, this.mob));
+     }
+ 
+     @Override
