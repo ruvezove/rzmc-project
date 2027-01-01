@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 19:03:47 +0500
+Subject: [PATCH] RZMC v0.94: Enforce native block placement cadence
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 84eba71..117aa7e 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -57,6 +57,7 @@ public class ServerPlayerGameMode {
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcTrialSpawnerCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcComposterCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcFireChargeCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcOrdinaryPlacementCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private GameType gameModeForPlayer = GameType.DEFAULT_MODE;
+     private @Nullable GameType previousGameModeForPlayer;
+     private boolean isDestroyingBlock;
+@@ -802,6 +803,12 @@ public class ServerPlayerGameMode {
+                 if (rzmcPlacementReserved && !rzmcPlacementCadence.begin(this.level.getServer().getTickCount(), 4)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+                 }
++                final boolean rzmcOrdinaryPlacement = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastPlace
++                    && !rzmcDecoration && itemStack.getItem() instanceof net.minecraft.world.item.BlockItem;
++                if (rzmcOrdinaryPlacement && !this.rzmcOrdinaryPlacementCadence.begin(this.level.getServer().getTickCount(), org.purpurmc.purpur.RzmcConfig.rzmcBlockPlacementDelayTicks)) {
++                    if (rzmcPlacementReserved) rzmcPlacementCadence.complete(false);
++                    return this.rzmcRejectBlockUse(player, level, pos, state, hand);
++                }
+                 InteractionResult result;
+                 boolean rzmcPlacementAccepted = false;
+                 try {
+@@ -821,6 +828,7 @@ public class ServerPlayerGameMode {
+                     rzmcPlacementAccepted = result.consumesAction();
+                 } finally {
+                     if (rzmcPlacementReserved) rzmcPlacementCadence.complete(rzmcPlacementAccepted);
++                    if (rzmcOrdinaryPlacement) this.rzmcOrdinaryPlacementCadence.complete(rzmcPlacementAccepted);
+                 }
+ 
+                 if (result.consumesAction()) {
