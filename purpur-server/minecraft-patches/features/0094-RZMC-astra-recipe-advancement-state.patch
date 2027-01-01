@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:34:10 +0500
+Subject: [PATCH] RZMC v0.81: Optimize recipe book and advancement tracking
+
+Port from the previous RZMC source tree; original patches: 0422-RZMC-Astra-W012.patch, 0423-RZMC-Astra-W013.patch, 0424-RZMC-Astra-W131.patch
+
+diff --git a/net/minecraft/server/PlayerAdvancements.java b/net/minecraft/server/PlayerAdvancements.java
+index c3e7d06..0244da9 100644
+--- a/net/minecraft/server/PlayerAdvancements.java
++++ b/net/minecraft/server/PlayerAdvancements.java
+@@ -272,11 +272,25 @@ public class PlayerAdvancements {
+     private void unregisterListeners(final AdvancementHolder holder) {
+         AdvancementProgress advancementProgress = this.getOrStartProgress(holder);
+ 
++        // The sweep only removes trigger entries. Evaluate shared requirements
++        // once, and only when an incomplete criterion needs the result.
++        boolean checked = false;
++        boolean completed = false;
+         for (Entry<String, Criterion<?>> entry : holder.value().criteria().entrySet()) {
+             CriterionProgress criterionProgress = advancementProgress.getCriterion(entry.getKey());
+-            if (criterionProgress != null && (criterionProgress.isDone() || advancementProgress.isDone())) {
+-                this.removeListener(entry.getValue().trigger(), new PlayerAdvancements.TriggerInstanceKey(holder, entry.getKey()));
++            if (criterionProgress == null) {
++                continue;
+             }
++            if (!criterionProgress.isDone()) {
++                if (!checked) {
++                    completed = advancementProgress.isDone();
++                    checked = true;
++                }
++                if (!completed) {
++                    continue;
++                }
++            }
++            this.removeListener(entry.getValue().trigger(), new PlayerAdvancements.TriggerInstanceKey(holder, entry.getKey()));
+         }
+     }
+ 
+diff --git a/net/minecraft/stats/RecipeBook.java b/net/minecraft/stats/RecipeBook.java
+index 19d913b..9b27772 100644
+--- a/net/minecraft/stats/RecipeBook.java
++++ b/net/minecraft/stats/RecipeBook.java
+@@ -30,7 +30,6 @@ public class RecipeBook {
+     }
+ 
+     public void setBookSetting(final RecipeBookType bookType, final boolean open, final boolean filtering) {
+-        this.bookSettings.setOpen(bookType, open);
+-        this.bookSettings.setFiltering(bookType, filtering);
++        this.bookSettings.setBookSetting(bookType, open, filtering);
+     }
+ }
+diff --git a/net/minecraft/stats/RecipeBookSettings.java b/net/minecraft/stats/RecipeBookSettings.java
+index c8c1b96..93af809 100644
+--- a/net/minecraft/stats/RecipeBookSettings.java
++++ b/net/minecraft/stats/RecipeBookSettings.java
+@@ -84,6 +84,10 @@ public final class RecipeBookSettings {
+         }
+     }
+ 
++    void setBookSetting(final RecipeBookType type, final boolean open, final boolean filtering) {
++        this.updateSettings(type, previous -> TypeSettings.of(open, filtering));
++    }
++
+     public boolean isOpen(final RecipeBookType type) {
+         return this.getSettings(type).open;
+     }
+@@ -113,6 +117,14 @@ public final class RecipeBookSettings {
+ 
+     public record TypeSettings(boolean open, boolean filtering) {
+         public static final RecipeBookSettings.TypeSettings DEFAULT = new RecipeBookSettings.TypeSettings(false, false);
++        private static final TypeSettings OPEN = new TypeSettings(true, false);
++        private static final TypeSettings FILTERING = new TypeSettings(false, true);
++        private static final TypeSettings OPEN_FILTERING = new TypeSettings(true, true);
++
++        private static TypeSettings of(boolean open, boolean filtering) {
++            return open ? (filtering ? OPEN_FILTERING : OPEN) : (filtering ? FILTERING : DEFAULT);
++        }
++
+         public static final MapCodec<RecipeBookSettings.TypeSettings> CRAFTING_MAP_CODEC = codec("isGuiOpen", "isFilteringCraftable");
+         public static final MapCodec<RecipeBookSettings.TypeSettings> FURNACE_MAP_CODEC = codec("isFurnaceGuiOpen", "isFurnaceFilteringCraftable");
+         public static final MapCodec<RecipeBookSettings.TypeSettings> BLAST_FURNACE_MAP_CODEC = codec(
+@@ -133,11 +145,11 @@ public final class RecipeBookSettings {
+         }
+ 
+         public RecipeBookSettings.TypeSettings setOpen(final boolean open) {
+-            return new RecipeBookSettings.TypeSettings(open, this.filtering);
++            return this.open == open ? this : of(open, this.filtering);
+         }
+ 
+         public RecipeBookSettings.TypeSettings setFiltering(final boolean filtering) {
+-            return new RecipeBookSettings.TypeSettings(this.open, filtering);
++            return this.filtering == filtering ? this : of(this.open, filtering);
+         }
+ 
+         private static MapCodec<RecipeBookSettings.TypeSettings> codec(final String openFieldName, final String filteringFieldName) {
