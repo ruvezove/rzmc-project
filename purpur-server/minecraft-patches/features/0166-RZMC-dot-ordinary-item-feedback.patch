@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:36:34 +0500
+Subject: [PATCH] RZMC v1.31: Align ordinary item feedback with accepted
+ actions
+
+---
+ net/minecraft/world/item/DyeItem.java        |  2 +-
+ net/minecraft/world/item/FishingRodItem.java | 29 ++++++++++++--------
+ 2 files changed, 18 insertions(+), 13 deletions(-)
+
+diff --git a/net/minecraft/world/item/DyeItem.java b/net/minecraft/world/item/DyeItem.java
+index 1876b28..4c32edf 100644
+--- a/net/minecraft/world/item/DyeItem.java
++++ b/net/minecraft/world/item/DyeItem.java
+@@ -22,7 +22,6 @@ public class DyeItem extends Item implements SignApplicator {
+         if (target instanceof Sheep sheep && sheep.isAlive() && !sheep.isSheared()) {
+             DyeColor dyeColor = itemStack.get(DataComponents.DYE);
+             if (dyeColor != null && sheep.getColor() != dyeColor) {
+-                sheep.level().playSound(player, sheep, SoundEvents.DYE_USE, SoundSource.PLAYERS, 1.0F, 1.0F);
+                 if (!player.level().isClientSide()) {
+                     // CraftBukkit start
+                     byte bColor = (byte) dyeColor.getId();
+@@ -38,6 +37,7 @@ public class DyeItem extends Item implements SignApplicator {
+                     itemStack.shrink(1);
+                 }
+ 
++                sheep.level().playSound(player, sheep, SoundEvents.DYE_USE, SoundSource.PLAYERS, 1.0F, 1.0F); // RZMC - play after accepted interaction
+                 return InteractionResult.SUCCESS;
+             }
+         }
+diff --git a/net/minecraft/world/item/FishingRodItem.java b/net/minecraft/world/item/FishingRodItem.java
+index 33d0dae..5ab9c40 100644
+--- a/net/minecraft/world/item/FishingRodItem.java
++++ b/net/minecraft/world/item/FishingRodItem.java
+@@ -22,22 +22,27 @@ public class FishingRodItem extends Item {
+     public InteractionResult use(final Level level, final Player player, final InteractionHand hand) {
+         ItemStack itemStack = player.getItemInHand(hand);
+         if (player.fishing != null) {
++            boolean retrieved = true;
+             if (!level.isClientSide()) {
+-                int dmg = player.fishing.retrieve(itemStack, hand); // Paper - Add hand parameter to PlayerFishEvent
++                FishingHook hook = player.fishing;
++                int dmg = hook.retrieve(itemStack, hand); // Paper - Add hand parameter to PlayerFishEvent
+                 itemStack.hurtAndBreak(dmg, player, hand.asEquipmentSlot());
++                retrieved = hook.isRemoved(); // RZMC - only report completed retrieval
+             }
+ 
+-            level.playSound(
+-                null,
+-                player.getX(),
+-                player.getY(),
+-                player.getZ(),
+-                SoundEvents.FISHING_BOBBER_RETRIEVE,
+-                SoundSource.NEUTRAL,
+-                1.0F,
+-                0.4F / (level.getRandom().nextFloat() * 0.4F + 0.8F)
+-            );
+-            itemStack.causeUseVibration(player, GameEvent.ITEM_INTERACT_FINISH);
++            if (retrieved) {
++                level.playSound(
++                    null,
++                    player.getX(),
++                    player.getY(),
++                    player.getZ(),
++                    SoundEvents.FISHING_BOBBER_RETRIEVE,
++                    SoundSource.NEUTRAL,
++                    1.0F,
++                    0.4F / (level.getRandom().nextFloat() * 0.4F + 0.8F)
++                );
++                itemStack.causeUseVibration(player, GameEvent.ITEM_INTERACT_FINISH);
++            }
+         } else {
+             // CraftBukkit - moved down
+             if (level instanceof ServerLevel serverLevel) {
