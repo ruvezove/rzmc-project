@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 03:42:12 +0500
+Subject: [PATCH] RZMC v1.18: Preserve blocks and height bounds during chorus
+ generation
+
+
+diff --git a/net/minecraft/world/level/block/ChorusFlowerBlock.java b/net/minecraft/world/level/block/ChorusFlowerBlock.java
+index 4b2f186..11cd6d2 100644
+--- a/net/minecraft/world/level/block/ChorusFlowerBlock.java
++++ b/net/minecraft/world/level/block/ChorusFlowerBlock.java
+@@ -210,7 +210,7 @@ public class ChorusFlowerBlock extends Block {
+ 
+         for (int i = 0; i < height; i++) {
+             BlockPos target = current.above(i + 1);
+-            if (!allNeighborsEmpty(level, target, null)) {
++            if (level.isOutsideBuildHeight(target) || !level.isEmptyBlock(target) || !allNeighborsEmpty(level, target, null)) {
+                 return;
+             }
+ 
