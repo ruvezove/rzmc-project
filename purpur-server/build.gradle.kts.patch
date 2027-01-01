@@ -9,7 +9,7 @@
  
  plugins {
      `java-library`
-@@ -23,13 +_,29 @@
+@@ -23,13 +_,45 @@
      minecraftVersion = providers.gradleProperty("mcVersion")
      gitFilePatches = false
  
@@ -28,8 +28,23 @@
 +
 +    /*updatingMinecraft { // Purpur start - Rebrand - we don't need this
          //oldPaperCommit = "e5fe71723e2ffde7cc9fafc085ac3bb73e63175e"
--    }
 +    }*/ // Purpur end - Rebrand - we don't need this
++}
++
++// Pearl uses the shutdown hooks in JLine 4.7.1. The older Paper 26.3
++// source patch targets JLine 4.4.6 and must not be applied to that class.
++afterEvaluate {
++    val applyPaperSources = tasks.named<io.papermc.paperweight.core.tasks.patching.ApplyFilePatches>("applyPaperMinecraftSourcePatches")
++    val upstreamSources = applyPaperSources.get().patches.get().asFile
++    val pearlSources = tasks.register<Sync>("preparePearlCompatiblePaperSources") {
++        from(upstreamSources)
++        exclude("org/jline/utils/ShutdownHooks.java.patch")
++        into(layout.buildDirectory.dir("pearl-paper-source-patches"))
++    }
++    applyPaperSources.configure {
++        dependsOn(pearlSources)
++        patches.set(layout.dir(pearlSources.map { it.destinationDir }))
+     }
  }
  
  paperCheckstyle {
