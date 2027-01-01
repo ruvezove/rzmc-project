@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:19:39 +0500
+Subject: [PATCH] RZMC v0.33: Restore weather passenger and map synchronization
+
+Port from the previous RZMC source tree; original patches: 0024-RZMC-sync.patch
+
+diff --git a/net/minecraft/server/level/ServerEntity.java b/net/minecraft/server/level/ServerEntity.java
+index 48eaad3..cc27b33 100644
+--- a/net/minecraft/server/level/ServerEntity.java
++++ b/net/minecraft/server/level/ServerEntity.java
+@@ -122,10 +122,10 @@ public class ServerEntity {
+         this.entity.updateDataBeforeSync();
+         List<Entity> passengers = this.entity.getPassengers();
+         if (!passengers.equals(this.lastPassengers)) {
+-            this.synchronizer.sendToTrackingPlayers(new ClientboundSetPassengersPacket(this.entity));
+             // Paper start - Allow riding players
+-            if (this.entity instanceof ServerPlayer player) {
+-                player.connection.send(new ClientboundSetPassengersPacket(this.entity));
++            // RZMC - construct one immutable passenger snapshot for all existing recipients.
++            if (!this.trackedPlayers.isEmpty() || this.entity instanceof ServerPlayer) {
++                this.synchronizer.sendToTrackingPlayersAndSelf(new ClientboundSetPassengersPacket(this.entity));
+             }
+             // Paper end - Allow riding players
+             this.lastPassengers = passengers;
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index f9031c8..52c8dfc 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -3286,8 +3286,13 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     public void resetPlayerWeather() {
++        final boolean hadOverride = this.weatherType != null;
+         this.weatherType = null;
+         this.setPlayerWeather(this.level().isRaining() ? org.bukkit.WeatherType.DOWNFALL : org.bukkit.WeatherType.CLEAR, false);
++        if (hadOverride) {
++            // RZMC - restore the world's explicit rain and thunder levels after the override.
++            this.updateWeather(-1.0F, this.level().rainLevel, -1.0F, this.level().thunderLevel);
++        }
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java b/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
+index e1da203..cd0258a 100644
+--- a/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
++++ b/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
+@@ -55,6 +55,7 @@ public class MapItemSavedData extends SavedData {
+                 Codec.BOOL.optionalFieldOf("trackingPosition", true).forGetter(m -> m.trackingPosition),
+                 Codec.BOOL.optionalFieldOf("unlimitedTracking", false).forGetter(m -> m.unlimitedTracking),
+                 Codec.BOOL.optionalFieldOf("locked", false).forGetter(m -> m.locked),
++                Codec.BOOL.optionalFieldOf("purpur:explorer_map", false).forGetter(m -> m.isExplorerMap), // RZMC - preserve Explorer Map API state
+                 MapBanner.CODEC.listOf().optionalFieldOf("banners", List.of()).forGetter(m -> List.copyOf(m.bannerMarkers.values())),
+                 MapFrame.CODEC.listOf().optionalFieldOf("frames", List.of()).forGetter(m -> List.copyOf(m.frameMarkers.values()))
+             )
+@@ -122,10 +123,12 @@ public class MapItemSavedData extends SavedData {
+         boolean trackingPosition,
+         boolean unlimitedTracking,
+         boolean locked,
++        boolean isExplorerMap,
+         List<MapBanner> banners,
+         List<MapFrame> frames
+     ) {
+         this(dimension.resolveOrThrow(), x, z, scale, colors, trackingPosition, unlimitedTracking, locked, banners, frames);
++        this.isExplorerMap = isExplorerMap; // RZMC - preserve Explorer Map API state
+     }
+     // Paper end - store target world by uuid in addition to dimension
+ 
+@@ -183,6 +186,7 @@ public class MapItemSavedData extends SavedData {
+         MapItemSavedData result = new MapItemSavedData(
+             this.centerX, this.centerZ, this.scale, this.trackingPosition, this.unlimitedTracking, true, this.dimension
+         );
++        result.isExplorerMap = this.isExplorerMap; // RZMC - preserve Explorer Map API state
+         result.bannerMarkers.putAll(this.bannerMarkers);
+         result.decorations.putAll(this.decorations);
+         result.trackedDecorationCount = this.trackedDecorationCount;
