@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:34:13 +0500
+Subject: [PATCH] RZMC v0.82: Correct cleric armor stand copper armor and boat
+ behavior
+
+Port from the previous RZMC source tree; original patches: 0425-RZMC-Astra-N110.patch, 0426-RZMC-Astra-N010.patch, 0430-RZMC-Astra-N062.patch, 0431-RZMC-Astra-N058.patch
+
+diff --git a/net/minecraft/world/entity/ai/behavior/HarvestFarmland.java b/net/minecraft/world/entity/ai/behavior/HarvestFarmland.java
+index 1f181a1..896c4ba 100644
+--- a/net/minecraft/world/entity/ai/behavior/HarvestFarmland.java
++++ b/net/minecraft/world/entity/ai/behavior/HarvestFarmland.java
+@@ -85,7 +85,7 @@ public class HarvestFarmland extends Behavior<Villager> {
+         BlockState state = level.getBlockState(blockPos);
+         Block block = state.getBlock();
+         Block blockBelow = level.getBlockState(blockPos.below()).getBlock();
+-        if (this.clericWartFarmer) return block == net.minecraft.world.level.block.Blocks.NETHER_WART && state.getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) == 3 || state.isAir() && block == net.minecraft.world.level.block.Blocks.SOUL_SAND; // Purpur - Option for Villager Clerics to farm Nether Wart
++        if (this.clericWartFarmer) return block == net.minecraft.world.level.block.Blocks.NETHER_WART && state.getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) == 3 || state.isAir() && blockBelow == net.minecraft.world.level.block.Blocks.SOUL_SAND; // Purpur - Option for Villager Clerics to farm Nether Wart
+         return block instanceof CropBlock cropBlock && cropBlock.isMaxAge(state) || state.isAir() && blockBelow instanceof FarmlandBlock;
+     }
+ 
+@@ -118,13 +118,18 @@ public class HarvestFarmland extends Behavior<Villager> {
+                     } // CraftBukkit
+                 }
+ 
+-                if (blockState.isAir() && blockBelow instanceof FarmlandBlock &&  !this.clericWartFarmer || this.clericWartFarmer && blockBelow == net.minecraft.world.level.block.Blocks.SOUL_SAND && body.hasFarmSeeds()) { // Purpur - Option for Villager Clerics to farm Nether Wart
++                // The harvest event can be cancelled or change the plot. Preserve successful same-tick replanting.
++                if (this.clericWartFarmer
++                    ? blockBelow == net.minecraft.world.level.block.Blocks.SOUL_SAND
++                        && level.getBlockState(this.aboveFarmlandPos).isAir()
++                        && body.hasFarmSeeds()
++                    : blockState.isAir() && blockBelow instanceof FarmlandBlock) {
+                     SimpleContainer inventory = body.getInventory();
+ 
+                     for (int i = 0; i < inventory.getContainerSize(); i++) {
+                         ItemStack itemStack = inventory.getItem(i);
+                         boolean ok = false;
+-                        if (!itemStack.isEmpty() && (itemStack.is(ItemTags.VILLAGER_PLANTABLE_SEEDS) || this.clericWartFarmer && itemStack.getItem() == net.minecraft.world.item.Items.NETHER_WART) && itemStack.getItem() instanceof BlockItem blockItem) { // Purpur - Option for Villager Clerics to farm Nether Wart
++                        if (!itemStack.isEmpty() && (this.clericWartFarmer ? itemStack.is(net.minecraft.world.item.Items.NETHER_WART) : itemStack.is(ItemTags.VILLAGER_PLANTABLE_SEEDS)) && itemStack.getItem() instanceof BlockItem blockItem) { // Purpur - Option for Villager Clerics to farm Nether Wart
+                             BlockState place = blockItem.getBlock().defaultBlockState();
+                             if (org.bukkit.craftbukkit.event.CraftEventFactory.callEntityChangeBlockEvent(body, this.aboveFarmlandPos, place)) { // CraftBukkit
+                             level.setBlockAndUpdate(this.aboveFarmlandPos, place);
+diff --git a/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java b/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
+index 2dfea42..6e32d0e 100644
+--- a/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
++++ b/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
+@@ -455,7 +455,15 @@ public abstract class AbstractBoat extends VehicleEntity implements Leashable {
+             float friction = this.getGroundFriction();
+             if (friction > 0.0F) {
+                 this.landFriction = friction;
+-                if (level().purpurConfig.boatEjectPlayersOnLand) ejectPassengers(); // Purpur - Add option for boats to eject players on land
++                if (level().purpurConfig.boatEjectPlayersOnLand) {
++                    List<Entity> riders = this.getPassengers();
++                    for (int i = riders.size() - 1; i >= 0; --i) {
++                        Entity rider = riders.get(i);
++                        if (rider instanceof Player && rider.getVehicle() == this) {
++                            rider.stopRiding();
++                        }
++                    }
++                }
+                 return AbstractBoat.Status.ON_LAND;
+             } else {
+                 return AbstractBoat.Status.IN_AIR;
+@@ -863,8 +871,8 @@ public abstract class AbstractBoat extends VehicleEntity implements Leashable {
+     public final ItemStack getPickResult() {
+         // Purpur start - Apply display names from item forms of entities to entities and vice versa
+         final ItemStack boat = new ItemStack(this.dropItem.get());
+-        if (!this.level().purpurConfig.persistentDroppableEntityDisplayNames) {
+-            boat.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, null);
++        if (this.level().purpurConfig.persistentDroppableEntityDisplayNames && this.hasCustomName()) {
++            boat.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, this.getCustomName());
+         }
+         return boat;
+         // Purpur end - Apply display names from item forms of entities to entities and vice versa
+diff --git a/net/minecraft/world/item/NameTagItem.java b/net/minecraft/world/item/NameTagItem.java
+index 94ad584..1b65bfc 100644
+--- a/net/minecraft/world/item/NameTagItem.java
++++ b/net/minecraft/world/item/NameTagItem.java
+@@ -24,7 +24,7 @@ public class NameTagItem extends Item {
+ 
+                 LivingEntity newEntity = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) event.getEntity()).getHandle();
+                 newEntity.setCustomName(event.getName() != null ? io.papermc.paper.adventure.PaperAdventure.asVanilla(event.getName()) : null);
+-                if (player.level().purpurConfig.armorstandFixNametags && target instanceof net.minecraft.world.entity.decoration.ArmorStand) target.setCustomNameVisible(true); // Purpur - Set name visible when using a Name Tag on an Armor Stand
++                if (player.level().purpurConfig.armorstandFixNametags && newEntity instanceof net.minecraft.world.entity.decoration.ArmorStand) newEntity.setCustomNameVisible(true); // Purpur - Set name visible when using a Name Tag on an Armor Stand
+                 if (event.isPersistent() && newEntity instanceof Mob mob) {
+                     // Paper end - Add PlayerNameEntityEvent
+                     mob.setPersistenceRequired();

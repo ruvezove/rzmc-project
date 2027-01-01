@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:34:14 +0500
+Subject: [PATCH] RZMC v0.82: Correct cleric armor stand copper armor and boat
+ behavior
+
+Port from the previous RZMC source tree; original patches: 0427-RZMC-Astra-N068.patch
+
+diff --git a/src/main/java/org/bukkit/Material.java b/src/main/java/org/bukkit/Material.java
+index 6d0a27f06..9077c7109 100644
+--- a/src/main/java/org/bukkit/Material.java
++++ b/src/main/java/org/bukkit/Material.java
+@@ -3864,6 +3864,10 @@ public enum Material implements Keyed, Translatable, net.kyori.adventure.transla
+             case CHAINMAIL_CHESTPLATE:
+             case CHAINMAIL_HELMET:
+             case CHAINMAIL_LEGGINGS:
++            case COPPER_HELMET:
++            case COPPER_CHESTPLATE:
++            case COPPER_LEGGINGS:
++            case COPPER_BOOTS:
+             case IRON_BOOTS:
+             case IRON_CHESTPLATE:
+             case IRON_HELMET:
