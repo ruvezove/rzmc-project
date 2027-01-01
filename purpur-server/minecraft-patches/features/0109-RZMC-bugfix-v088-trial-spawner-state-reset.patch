@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 18:17:29 +0500
+Subject: [PATCH] BugFix v0.88: Preserve native active trial spawner state
+ reset
+
+
+diff --git a/net/minecraft/world/item/SpawnEggItem.java b/net/minecraft/world/item/SpawnEggItem.java
+index d6f61ba..fddf555 100644
+--- a/net/minecraft/world/item/SpawnEggItem.java
++++ b/net/minecraft/world/item/SpawnEggItem.java
+@@ -124,6 +124,8 @@ public class SpawnEggItem extends Item {
+             return !entityData.loadInto(copy, BuiltInRegistries.ENTITY_TYPE);
+         }
+         if (spawner instanceof net.minecraft.world.level.block.entity.TrialSpawnerBlockEntity trialBlock) {
++            // A native state reset is not an unchanged configuration operation while a trial can spawn.
++            if (trialBlock.getState().isCapableOfSpawning()) return false;
+             var trial = trialBlock.getTrialSpawner();
+             var normal = trial.normalConfig();
+             var ominous = trial.ominousConfig();
