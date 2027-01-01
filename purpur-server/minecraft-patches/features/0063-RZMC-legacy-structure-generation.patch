@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:22:59 +0500
+Subject: [PATCH] RZMC v0.45: Restore structure and decoration generation
+ improvements
+
+Port from the previous RZMC source tree; original patches: 0110-RZMC-051-audit-078a.patch, 0111-RZMC-051-audit-097.patch, 0114-RZMC-051-audit-118.patch, 0117-RZMC-051-audit-124c.patch, 0118-RZMC-051-audit-W4Mangrove2.patch
+
+diff --git a/net/minecraft/world/level/levelgen/feature/foliageplacers/CherryFoliagePlacer.java b/net/minecraft/world/level/levelgen/feature/foliageplacers/CherryFoliagePlacer.java
+index 3a1272b..211b44f 100644
+--- a/net/minecraft/world/level/levelgen/feature/foliageplacers/CherryFoliagePlacer.java
++++ b/net/minecraft/world/level/levelgen/feature/foliageplacers/CherryFoliagePlacer.java
+@@ -17,7 +17,7 @@ public class CherryFoliagePlacer extends FoliagePlacer {
+                 i.group(
+                     IntProviders.codec(4, 16).fieldOf("height").forGetter(p -> p.height),
+                     Codec.floatRange(0.0F, 1.0F).fieldOf("wide_bottom_layer_hole_chance").forGetter(p -> p.wideBottomLayerHoleChance),
+-                    Codec.floatRange(0.0F, 1.0F).fieldOf("corner_hole_chance").forGetter(p -> p.wideBottomLayerHoleChance),
++                    Codec.floatRange(0.0F, 1.0F).fieldOf("corner_hole_chance").forGetter(p -> p.cornerHoleChance),
+                     Codec.floatRange(0.0F, 1.0F).fieldOf("hanging_leaves_chance").forGetter(p -> p.hangingLeavesChance),
+                     Codec.floatRange(0.0F, 1.0F).fieldOf("hanging_leaves_extension_chance").forGetter(p -> p.hangingLeavesExtensionChance)
+                 )
+diff --git a/net/minecraft/world/level/levelgen/feature/rootplacers/MangroveRootPlacer.java b/net/minecraft/world/level/levelgen/feature/rootplacers/MangroveRootPlacer.java
+index f6bf07d..446ad8b 100644
+--- a/net/minecraft/world/level/levelgen/feature/rootplacers/MangroveRootPlacer.java
++++ b/net/minecraft/world/level/levelgen/feature/rootplacers/MangroveRootPlacer.java
+@@ -67,7 +67,7 @@ public class MangroveRootPlacer extends RootPlacer {
+             }
+ 
+             rootPositions.addAll(positionsInDirection);
+-            rootPositions.add(trunkOrigin.relative(dir));
++            rootPositions.add(trunkOrigin.getClass() == BlockPos.class ? pos : trunkOrigin.relative(dir));
+         }
+ 
+         for (BlockPos rootPos : rootPositions) {
+@@ -105,18 +105,21 @@ public class MangroveRootPlacer extends RootPlacer {
+ 
+     protected List<BlockPos> potentialRootPositions(final BlockPos pos, final Direction prevDir, final RandomSource random, final BlockPos rootOrigin) {
+         BlockPos below = pos.below();
+-        BlockPos nextTo = pos.relative(prevDir);
++        // Defer the side position only when the input cannot change during the random draws.
++        BlockPos nextTo = pos.getClass() == BlockPos.class ? null : pos.relative(prevDir);
+         int width = pos.distManhattan(rootOrigin);
+         int maxRootWidth = this.mangroveRootPlacement.maxRootWidth();
+         float randomSkewChance = this.mangroveRootPlacement.randomSkewChance();
+         if (width > maxRootWidth - 3 && width <= maxRootWidth) {
+-            return random.nextFloat() < randomSkewChance ? List.of(below, nextTo.below()) : List.of(below);
++            return random.nextFloat() < randomSkewChance
++                ? List.of(below, nextTo == null ? below.relative(prevDir) : nextTo.below())
++                : List.of(below);
+         } else if (width > maxRootWidth) {
+             return List.of(below);
+         } else if (random.nextFloat() < randomSkewChance) {
+             return List.of(below);
+         } else {
+-            return random.nextBoolean() ? List.of(nextTo) : List.of(below);
++            return random.nextBoolean() ? List.of(nextTo == null ? pos.relative(prevDir) : nextTo) : List.of(below);
+         }
+     }
+ 
+diff --git a/net/minecraft/world/level/levelgen/feature/stateproviders/DualNoiseProvider.java b/net/minecraft/world/level/levelgen/feature/stateproviders/DualNoiseProvider.java
+index fccf36e..1a7068c 100644
+--- a/net/minecraft/world/level/levelgen/feature/stateproviders/DualNoiseProvider.java
++++ b/net/minecraft/world/level/levelgen/feature/stateproviders/DualNoiseProvider.java
+@@ -31,6 +31,7 @@ public class DualNoiseProvider extends NoiseProvider {
+     private final NormalNoise slowNoiseParameters;
+     private final float slowScale;
+     private final Noise slowNoise;
++    private final boolean directSelection;
+ 
+     public DualNoiseProvider(
+         final InclusiveRange<Integer> variety,
+@@ -46,6 +47,11 @@ public class DualNoiseProvider extends NoiseProvider {
+         this.slowNoiseParameters = slowNoiseParameters;
+         this.slowScale = slowScale;
+         this.slowNoise = slowNoiseParameters.create(new WorldgenRandom(new LegacyRandomSource(seed)));
++        // Only skip unused samples for the built-in noise implementation and immutable state lists.
++        this.directSelection = this.getClass() == DualNoiseProvider.class && states != null
++            && (states.getClass() == List.of().getClass() || states.getClass() == List.of(0).getClass()
++                || states instanceof com.google.common.collect.ImmutableList<?>)
++            && !states.isEmpty();
+     }
+ 
+     @Override
+@@ -57,6 +63,15 @@ public class DualNoiseProvider extends NoiseProvider {
+     public BlockState getState(final LevelAccessor level, final RandomSource random, final BlockPos pos) {
+         double varietyNoise = this.getSlowNoiseValue(pos);
+         int localVariety = (int)Mth.clampedMap(varietyNoise, -1.0, 1.0, this.variety.minInclusive().intValue(), this.variety.maxInclusive() + 1);
++        if (this.directSelection && localVariety > 0 && localVariety <= 65
++            && (pos.getClass() == BlockPos.class || pos.getClass() == BlockPos.MutableBlockPos.class)) {
++            // Match NoiseProvider.getRandomState's float rounding before selecting the slow sample.
++            float value = Mth.clamp((1.0F + this.getNoiseValue(pos, this.scale)) / 2.0F, 0.0F, 0.9999F);
++            int index = (int)(value * localVariety);
++            float selected = index == 0 ? (float)varietyNoise : this.getSlowNoiseValue(pos.offset(index * 54545, 0, index * 34234));
++            return this.getRandomState(this.states, selected);
++        }
++
+         List<BlockState> possibleStates = Lists.newArrayListWithCapacity(localVariety);
+ 
+         for (int i = 0; i < localVariety; i++) {
+diff --git a/net/minecraft/world/level/levelgen/flat/FlatLayerInfo.java b/net/minecraft/world/level/levelgen/flat/FlatLayerInfo.java
+index 77976a7..1c67fec 100644
+--- a/net/minecraft/world/level/levelgen/flat/FlatLayerInfo.java
++++ b/net/minecraft/world/level/levelgen/flat/FlatLayerInfo.java
+@@ -28,6 +28,11 @@ public class FlatLayerInfo {
+         this.block = block;
+     }
+ 
++    static boolean hasFixedState(final FlatLayerInfo layer) {
++        return layer != null && layer.getClass() == FlatLayerInfo.class && layer.block != null
++            && (layer.block.getClass() == Holder.Reference.class || layer.block instanceof Holder.Direct<?>);
++    }
++
+     public int getHeight() {
+         return this.height;
+     }
+diff --git a/net/minecraft/world/level/levelgen/flat/FlatLevelGeneratorSettings.java b/net/minecraft/world/level/levelgen/flat/FlatLevelGeneratorSettings.java
+index 5e3cd93..01e7bd6 100644
+--- a/net/minecraft/world/level/levelgen/flat/FlatLevelGeneratorSettings.java
++++ b/net/minecraft/world/level/levelgen/flat/FlatLevelGeneratorSettings.java
+@@ -110,9 +110,18 @@ public class FlatLevelGeneratorSettings {
+     ) {
+         FlatLevelGeneratorSettings settings = new FlatLevelGeneratorSettings(structureOverrides, biome, this.lakes);
+ 
+-        for (FlatLayerInfo layerInfo : layers) {
+-            settings.layersInfo.add(layerInfo);
+-            settings.updateLayers();
++        if (hasFixedLayers(layers)) {
++            if (!layers.isEmpty()) {
++                for (int i = 0; i < layers.size(); i++) {
++                    settings.layersInfo.add(layers.get(i));
++                }
++                settings.updateLayers();
++            }
++        } else {
++            for (FlatLayerInfo layerInfo : layers) {
++                settings.layersInfo.add(layerInfo);
++                settings.updateLayers();
++            }
+         }
+ 
+         if (this.decoration) {
+@@ -126,6 +135,19 @@ public class FlatLevelGeneratorSettings {
+         return settings;
+     }
+ 
++    private static boolean hasFixedLayers(final List<FlatLayerInfo> layers) {
++        // Vanilla flat presets use immutable lists. Keep custom list and layer callbacks in order.
++        if (layers.getClass() != List.of().getClass() && layers.getClass() != List.of(0).getClass()) {
++            return false;
++        }
++        for (int i = 0; i < layers.size(); i++) {
++            if (!FlatLayerInfo.hasFixedState(layers.get(i))) {
++                return false;
++            }
++        }
++        return true;
++    }
++
+     public void setDecoration() {
+         this.decoration = true;
+     }
+diff --git a/net/minecraft/world/level/levelgen/structure/structures/ShipwreckStructure.java b/net/minecraft/world/level/levelgen/structure/structures/ShipwreckStructure.java
+index b178851..06e92fd 100644
+--- a/net/minecraft/world/level/levelgen/structure/structures/ShipwreckStructure.java
++++ b/net/minecraft/world/level/levelgen/structure/structures/ShipwreckStructure.java
+@@ -39,7 +39,7 @@ public class ShipwreckStructure extends Structure {
+             BoundingBox bb = piece.getBoundingBox();
+             int height;
+             if (this.isBeached) {
+-                int minY = Structure.getLowestY(context, bb.minX(), bb.getXSpan(), bb.minZ(), bb.getZSpan());
++                int minY = Structure.getLowestY(context, bb.minX(), bb.minZ(), bb.getXSpan(), bb.getZSpan());
+                 height = piece.calculateBeachedPosition(minY, context.random());
+             } else {
+                 height = Structure.getMeanFirstOccupiedHeight(context, bb.minX(), bb.getXSpan(), bb.minZ(), bb.getZSpan());
