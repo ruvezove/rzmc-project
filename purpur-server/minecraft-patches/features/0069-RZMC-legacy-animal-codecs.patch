@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:24:33 +0500
+Subject: [PATCH] RZMC v0.52: Reuse animal sound key codecs
+
+Port from the previous RZMC source tree; original patches: 0132-RZMC-051-audit-A2CowKey.patch, 0133-RZMC-051-audit-A2PigKey.patch, 0134-RZMC-051-audit-A2ChickenKey.patch
+
+diff --git a/net/minecraft/world/entity/animal/chicken/Chicken.java b/net/minecraft/world/entity/animal/chicken/Chicken.java
+index 051be36..d2fc803 100644
+--- a/net/minecraft/world/entity/animal/chicken/Chicken.java
++++ b/net/minecraft/world/entity/animal/chicken/Chicken.java
+@@ -1,5 +1,6 @@
+ package net.minecraft.world.entity.animal.chicken;
+ 
++import com.mojang.serialization.Codec;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Holder;
+ import net.minecraft.core.Registry;
+@@ -62,6 +63,7 @@ public class Chicken extends Animal {
+     private static final EntityDataAccessor<Holder<ChickenVariant>> DATA_VARIANT_ID = SynchedEntityData.defineId(
+         Chicken.class, EntityDataSerializers.CHICKEN_VARIANT
+     );
++    private static final Codec<ResourceKey<ChickenSoundVariant>> SOUND_VARIANT_CODEC = ResourceKey.codec(Registries.CHICKEN_SOUND_VARIANT);
+     private static final EntityDataAccessor<Holder<ChickenSoundVariant>> DATA_SOUND_VARIANT_ID = SynchedEntityData.defineId(
+         Chicken.class, EntityDataSerializers.CHICKEN_SOUND_VARIANT
+     );
+@@ -292,7 +294,7 @@ public class Chicken extends Animal {
+         this.isChickenJockey = input.getBooleanOr("IsChickenJockey", false);
+         input.getInt("EggLayTime").ifPresent(time -> this.eggTime = time);
+         VariantUtils.readVariant(input, Registries.CHICKEN_VARIANT).ifPresent(this::setVariant);
+-        input.read("sound_variant", ResourceKey.codec(Registries.CHICKEN_SOUND_VARIANT))
++        input.read("sound_variant", SOUND_VARIANT_CODEC)
+             .flatMap(soundVariant -> this.registryAccess().lookupOrThrow(Registries.CHICKEN_SOUND_VARIANT).get((ResourceKey<ChickenSoundVariant>)soundVariant))
+             .ifPresent(this::setSoundVariant);
+     }
+@@ -307,7 +309,7 @@ public class Chicken extends Animal {
+             .unwrapKey()
+             .ifPresent(
+                 soundVariant -> output.store(
+-                    "sound_variant", ResourceKey.codec(Registries.CHICKEN_SOUND_VARIANT), (ResourceKey<ChickenSoundVariant>)soundVariant
++                    "sound_variant", SOUND_VARIANT_CODEC, (ResourceKey<ChickenSoundVariant>)soundVariant
+                 )
+             );
+     }
+diff --git a/net/minecraft/world/entity/animal/cow/Cow.java b/net/minecraft/world/entity/animal/cow/Cow.java
+index d67a849..a1f9499 100644
+--- a/net/minecraft/world/entity/animal/cow/Cow.java
++++ b/net/minecraft/world/entity/animal/cow/Cow.java
+@@ -1,5 +1,6 @@
+ package net.minecraft.world.entity.animal.cow;
+ 
++import com.mojang.serialization.Codec;
+ import net.minecraft.core.Holder;
+ import net.minecraft.core.Registry;
+ import net.minecraft.core.component.DataComponentGetter;
+@@ -33,6 +34,7 @@ public class Cow extends AbstractCow {
+     private boolean isNaturallyAggressiveToPlayers; // Purpur - Cows naturally aggressive to players chance
+ 
+     private static final EntityDataAccessor<Holder<CowVariant>> DATA_VARIANT_ID = SynchedEntityData.defineId(Cow.class, EntityDataSerializers.COW_VARIANT);
++    private static final Codec<ResourceKey<CowSoundVariant>> SOUND_VARIANT_CODEC = ResourceKey.codec(Registries.COW_SOUND_VARIANT);
+     private static final EntityDataAccessor<Holder<CowSoundVariant>> DATA_SOUND_VARIANT_ID = SynchedEntityData.defineId(
+         Cow.class, EntityDataSerializers.COW_SOUND_VARIANT
+     );
+@@ -130,7 +132,7 @@ public class Cow extends AbstractCow {
+         this.getSoundVariant()
+             .unwrapKey()
+             .ifPresent(
+-                soundVariant -> output.store("sound_variant", ResourceKey.codec(Registries.COW_SOUND_VARIANT), (ResourceKey<CowSoundVariant>)soundVariant)
++                soundVariant -> output.store("sound_variant", SOUND_VARIANT_CODEC, (ResourceKey<CowSoundVariant>)soundVariant)
+             );
+     }
+ 
+@@ -144,7 +146,7 @@ public class Cow extends AbstractCow {
+     protected void readAdditionalSaveData(final ValueInput input) {
+         super.readAdditionalSaveData(input);
+         VariantUtils.readVariant(input, Registries.COW_VARIANT).ifPresent(this::setVariant);
+-        input.read("sound_variant", ResourceKey.codec(Registries.COW_SOUND_VARIANT))
++        input.read("sound_variant", SOUND_VARIANT_CODEC)
+             .flatMap(soundVariant -> this.registryAccess().lookupOrThrow(Registries.COW_SOUND_VARIANT).get((ResourceKey<CowSoundVariant>)soundVariant))
+             .ifPresent(this::setSoundVariant);
+     }
+diff --git a/net/minecraft/world/entity/animal/pig/Pig.java b/net/minecraft/world/entity/animal/pig/Pig.java
+index fdb6b12..1ba370f 100644
+--- a/net/minecraft/world/entity/animal/pig/Pig.java
++++ b/net/minecraft/world/entity/animal/pig/Pig.java
+@@ -1,5 +1,6 @@
+ package net.minecraft.world.entity.animal.pig;
+ 
++import com.mojang.serialization.Codec;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Holder;
+ import net.minecraft.core.Registry;
+@@ -64,6 +65,7 @@ import org.jspecify.annotations.Nullable;
+ public class Pig extends Animal implements ItemSteerable {
+     private static final EntityDataAccessor<Integer> DATA_BOOST_TIME = SynchedEntityData.defineId(Pig.class, EntityDataSerializers.INT);
+     private static final EntityDataAccessor<Holder<PigVariant>> DATA_VARIANT_ID = SynchedEntityData.defineId(Pig.class, EntityDataSerializers.PIG_VARIANT);
++    private static final Codec<ResourceKey<PigSoundVariant>> SOUND_VARIANT_CODEC = ResourceKey.codec(Registries.PIG_SOUND_VARIANT);
+     private static final EntityDataAccessor<Holder<PigSoundVariant>> DATA_SOUND_VARIANT_ID = SynchedEntityData.defineId(
+         Pig.class, EntityDataSerializers.PIG_SOUND_VARIANT
+     );
+@@ -189,7 +191,7 @@ public class Pig extends Animal implements ItemSteerable {
+         this.getSoundVariant()
+             .unwrapKey()
+             .ifPresent(
+-                soundVariant -> output.store("sound_variant", ResourceKey.codec(Registries.PIG_SOUND_VARIANT), (ResourceKey<PigSoundVariant>)soundVariant)
++                soundVariant -> output.store("sound_variant", SOUND_VARIANT_CODEC, (ResourceKey<PigSoundVariant>)soundVariant)
+             );
+     }
+ 
+@@ -197,7 +199,7 @@ public class Pig extends Animal implements ItemSteerable {
+     protected void readAdditionalSaveData(final ValueInput input) {
+         super.readAdditionalSaveData(input);
+         VariantUtils.readVariant(input, Registries.PIG_VARIANT).ifPresent(this::setVariant);
+-        input.read("sound_variant", ResourceKey.codec(Registries.PIG_SOUND_VARIANT))
++        input.read("sound_variant", SOUND_VARIANT_CODEC)
+             .flatMap(soundVariant -> this.registryAccess().lookupOrThrow(Registries.PIG_SOUND_VARIANT).get((ResourceKey<PigSoundVariant>)soundVariant))
+             .ifPresent(this::setSoundVariant);
+     }
