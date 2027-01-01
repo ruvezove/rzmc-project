@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 03:42:27 +0500
+Subject: [PATCH] RZMC v1.19: Report actual bamboo placement success
+
+
+diff --git a/net/minecraft/world/level/levelgen/feature/BambooFeature.java b/net/minecraft/world/level/levelgen/feature/BambooFeature.java
+index 4211dfc..8928cf1 100644
+--- a/net/minecraft/world/level/levelgen/feature/BambooFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/BambooFeature.java
+@@ -60,7 +60,9 @@ public record BambooFeature(float probability) implements Feature {
+                 }
+ 
+                 for (int i = 0; i < height && level.isInsideBuildHeight(bambooPos) && level.isEmptyBlock(bambooPos); i++) {
+-                    level.setBlock(bambooPos, BAMBOO_TRUNK, Block.UPDATE_CLIENTS);
++                    if (level.setBlock(bambooPos, BAMBOO_TRUNK, Block.UPDATE_CLIENTS)) {
++                        placed++;
++                    }
+                     bambooPos.move(Direction.UP, 1);
+                 }
+ 
+@@ -75,7 +77,6 @@ public record BambooFeature(float probability) implements Feature {
+                 }
+             }
+ 
+-            placed++;
+         }
+ 
+         return placed > 0;
