@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:21:37 +0500
+Subject: [PATCH] RZMC v0.39: Reduce chunk ticking and serialization allocation
+
+Port from the previous RZMC source tree; original patches: 0010-RZMC-alloc.patch
+
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java b/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java
+index bd85ba889..f47701245 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java
+@@ -5,9 +5,15 @@ import java.util.Arrays;
+ 
+ public final class ShortList {
+ 
+-    private final Short2ShortOpenHashMap map = new Short2ShortOpenHashMap(0);
+-    {
+-        this.map.defaultReturnValue(Short.MIN_VALUE);
++    private Short2ShortOpenHashMap map;
++
++    private Short2ShortOpenHashMap indexMap() {
++        if (this.map == null) {
++            final Short2ShortOpenHashMap index = new Short2ShortOpenHashMap(0);
++            index.defaultReturnValue(Short.MIN_VALUE);
++            this.map = index;
++        }
++        return this.map;
+     }
+ 
+     private static final short[] EMPTY_LIST = new short[0];
+@@ -31,12 +37,12 @@ public final class ShortList {
+         if (byIndex.length < len) {
+             this.byIndex = Arrays.copyOf(byIndex, len);
+         }
+-        this.map.ensureCapacity(len);
++        this.indexMap().ensureCapacity(len);
+     }
+ 
+     public boolean add(final short value) {
+         final int count = (int)this.count;
+-        final short currIndex = this.map.putIfAbsent(value, (short)count);
++        final short currIndex = this.indexMap().putIfAbsent(value, (short)count);
+ 
+         if (currIndex != Short.MIN_VALUE) {
+             return false; // already in this list
+@@ -56,6 +62,9 @@ public final class ShortList {
+     }
+ 
+     public boolean remove(final short value) {
++        if (this.map == null) {
++            return false;
++        }
+         final short index = this.map.remove(value);
+         if (index == Short.MIN_VALUE) {
+             return false;
+@@ -76,6 +85,8 @@ public final class ShortList {
+ 
+     public void clear() {
+         this.count = (short)0;
+-        this.map.clear();
++        if (this.map != null) {
++            this.map.clear();
++        }
+     }
+ }
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/misc/SingleUserAreaMap.java b/src/main/java/ca/spottedleaf/moonrise/common/misc/SingleUserAreaMap.java
+index 7e85bb58b..9ff2cd994 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/misc/SingleUserAreaMap.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/misc/SingleUserAreaMap.java
+@@ -86,6 +86,9 @@ public abstract class SingleUserAreaMap<T> {
+         if (fromX == NOT_SET) {
+             return false;
+         }
++        if (fromX == toX && fromZ == toZ && oldViewDistance == newViewDistance) {
++            return true;
++        }
+ 
+         this.lastChunkX = toX;
+         this.lastChunkZ = toZ;
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/misc/StaggeredRateLimiter.java b/src/main/java/ca/spottedleaf/moonrise/common/misc/StaggeredRateLimiter.java
+index 6ee6d3841..25560cd75 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/misc/StaggeredRateLimiter.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/misc/StaggeredRateLimiter.java
+@@ -82,6 +82,9 @@ public final class StaggeredRateLimiter {
+     }
+ 
+     public void returnUnused(final long unused) {
++        if (unused == 0L) {
++            return;
++        }
+         for (final Limiter limiter : this.limiters) {
+             limiter.limiter.returnUnused(unused);
+         }
