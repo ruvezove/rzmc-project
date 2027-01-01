@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:26:36 +0500
+Subject: [PATCH] RZMC v0.59: Restore watchdog polling wait
+
+Port from the previous RZMC source tree; original patches: 0240-RZMC-051-issue-14632.patch
+
+diff --git a/src/main/java/org/spigotmc/WatchdogThread.java b/src/main/java/org/spigotmc/WatchdogThread.java
+index 6cf4abdde..b422e083d 100644
+--- a/src/main/java/org/spigotmc/WatchdogThread.java
++++ b/src/main/java/org/spigotmc/WatchdogThread.java
+@@ -63,15 +63,15 @@ public class WatchdogThread extends ca.spottedleaf.moonrise.common.util.TickThre
+             Logger logger = Bukkit.getServer().getLogger();
+             long currentTime = WatchdogThread.monotonicMillis();
+             MinecraftServer server = MinecraftServer.getServer();
+-            if (this.lastTick != 0 && this.timeoutTime > 0 && WatchdogThread.hasStarted && (!server.isRunning() || (currentTime > this.lastTick + this.earlyWarningEvery && !DISABLE_WATCHDOG))) { // Paper - add property to disable
++            watchdogCheck: if (this.lastTick != 0 && this.timeoutTime > 0 && WatchdogThread.hasStarted && (!server.isRunning() || (currentTime > this.lastTick + this.earlyWarningEvery && !DISABLE_WATCHDOG))) { // Paper - add property to disable
+                 boolean isLongTimeout = currentTime > this.lastTick + this.timeoutTime || (!server.isRunning() && !server.hasStopped() && currentTime > this.lastTick + 1000);
+                 // Don't spam early warning dumps
+                 if (!isLongTimeout && (this.earlyWarningEvery <= 0 ||
+                     !hasStarted || currentTime < this.lastEarlyWarning + this.earlyWarningEvery ||
+                     currentTime < this.lastTick + this.earlyWarningDelay))
+-                    continue;
++                    break watchdogCheck;
+                 if (!isLongTimeout && server.hasStopped())
+-                    continue; // Don't spam early watchdog warnings during shutdown, we'll come back to this...
++                    break watchdogCheck; // Don't spam early watchdog warnings during shutdown, we'll come back to this...
+                 this.lastEarlyWarning = currentTime;
+                 if (isLongTimeout) {
+                     logger.log(Level.SEVERE, "------------------------------");
