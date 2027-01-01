@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:28:45 +0500
+Subject: [PATCH] RZMC v0.67: Restore shared native TPS snapshot
+
+Port from the previous RZMC source tree; original patches: 0321-RZMC-native-tps-snapshot.patch
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index befb709..d929b54 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -367,6 +367,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     private final java.util.concurrent.atomic.AtomicInteger tickTaskTickCount = new java.util.concurrent.atomic.AtomicInteger();
+     private final Object statsLock = new Object();
+     private double @Nullable [] tps;
++    private final org.purpurmc.purpur.util.NativeTpsTracker rzmcTpsTracker = new org.purpurmc.purpur.util.NativeTpsTracker();
+     private ca.spottedleaf.common.time.TickData.@Nullable MSPTData msptData5s;
+ 
+     private void addTickTime(final ca.spottedleaf.common.time.TickTime time) {
+@@ -378,6 +379,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             this.tickTimes1m.addDataFrom(time);
+             this.tickTimes5m.addDataFrom(time);
+             this.tickTimes15m.addDataFrom(time);
++            if (this.getClass() == net.minecraft.server.dedicated.DedicatedServer.class) this.rzmcTpsTracker.add(time);
+             this.clearTickTimeStatistics();
+         }
+     }
+@@ -385,6 +387,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     private void clearTickTimeStatistics() {
+         this.msptData5s = null;
+         this.tps = null;
++        this.rzmcTpsTracker.invalidate();
+     }
+ 
+     private static double getTPS(final ca.spottedleaf.common.time.TickData tickData, final long tickInterval) {
+@@ -396,8 +399,18 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         return avg;
+     }
+ 
++    private double rzmcLaggingTps() {
++        if (this.getClass() != net.minecraft.server.dedicated.DedicatedServer.class) return this.getTPS()[0];
++        synchronized (this.statsLock) {
++            return this.rzmcTpsTracker.snapshot(this.tickRateManager().nanosecondsPerTick()).fiveSeconds();
++        }
++    }
++
+     public double[] getTPS() {
+         synchronized (this.statsLock) {
++            if (this.getClass() == net.minecraft.server.dedicated.DedicatedServer.class) {
++                return this.rzmcTpsTracker.snapshot(this.tickRateManager().nanosecondsPerTick()).toArray();
++            }
+             double @Nullable [] tps = this.tps;
+             if (tps == null) {
+                 tps = this.computeTPS();
+@@ -417,6 +430,11 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     }
+ 
+     public double[] computeTPS() {
++        if (this.getClass() == net.minecraft.server.dedicated.DedicatedServer.class) {
++            synchronized (this.statsLock) {
++                return this.rzmcTpsTracker.current(this.tickRateManager().nanosecondsPerTick()).toArray();
++            }
++        }
+         final long interval = this.tickRateManager().nanosecondsPerTick();
+         return new double[] {
+             getTPS(this.tickTimes5s, interval), // Purpur - Add 5 second tps average in /tps
+@@ -1337,7 +1355,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+                         org.purpurmc.purpur.PurpurConfig.tpsCatchup ? io.papermc.paper.configuration.GlobalConfiguration.get().misc.catchupTicks.or(5) : 1 // Purpur - Configurable TPS Catchup
+                     );
+ 
+-                    lagging = getTPS()[0] < org.purpurmc.purpur.PurpurConfig.laggingThreshold; // Purpur - Lagging threshold
++                    lagging = rzmcLaggingTps() < org.purpurmc.purpur.PurpurConfig.laggingThreshold; // Purpur - Lagging threshold
+ 
+                     // adjust ticksBehind so that it is not greater-than catchup
+                     if (ticksBehind - catchup > 0L) {
