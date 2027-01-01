@@ -54,7 +54,7 @@ public final class WorldGenCommand extends Command {
         super("worldgen");
         setPermission("bukkit.command.worldgen");
         this.description = "Предварительная генерация чанков";
-        this.usageMessage = "/worldgen <generate|loading|select|pause|resume|stop|status>";
+        this.usageMessage = "/worldgen <generate|erase|loading|select|pause|resume|stop|status>";
     }
 
     /** Typed native command tree: client sees literals and argument placeholders. */
@@ -69,6 +69,7 @@ public final class WorldGenCommand extends Command {
         generate.then(Commands.argument("width", IntegerArgumentType.integer(1))
             .then(Commands.argument("depth", IntegerArgumentType.integer(1)).executes(run)));
         root.then(generate);
+        root.then(eraseCommand());
         var loading = Commands.literal("loading");
         for (String action : List.of("enable", "disable", "on", "off", "toggle")) loading.then(Commands.literal(action).executes(run));
         root.then(loading);
@@ -88,6 +89,16 @@ public final class WorldGenCommand extends Command {
         root.then(select);
         for (String action : List.of("pause", "resume", "stop", "cancel", "status")) root.then(Commands.literal(action).executes(run));
         dispatcher.register(root);
+    }
+
+    public static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> eraseCommand() {
+        WorldGenCommand executor = new WorldGenCommand();
+        return Commands.literal("erase")
+            .requires(source -> source.getBukkitSender() != null && source.getBukkitSender().hasPermission("bukkit.command.worldgen"))
+            .then(Commands.argument("width", IntegerArgumentType.integer(1))
+                .then(Commands.argument("depth", IntegerArgumentType.integer(1))
+                    .executes(executor::executeNative)
+                    .then(Commands.literal("force").executes(executor::executeNative))));
     }
 
     private int executeNative(CommandContext<CommandSourceStack> context) {
@@ -159,12 +170,13 @@ public final class WorldGenCommand extends Command {
                 return true;
             }
             restore();
-            if (!action.equals("select") && !action.equals("generate") && args.length != 1 && args.length != 0) {
+            if (!action.equals("select") && !action.equals("generate") && !action.equals("erase") && args.length != 1 && args.length != 0) {
                 throw new IllegalArgumentException(usageMessage);
             }
             switch (action) {
                 case "select" -> select(sender, args);
                 case "generate" -> generate(sender, args);
+                case "erase" -> erase(sender, args);
                 case "pause" -> {
                     Job current = active();
                     if (current.stopping) throw new IllegalArgumentException("Задача останавливается.");
@@ -264,6 +276,9 @@ public final class WorldGenCommand extends Command {
     }
 
     private static void generate(CommandSender sender, String[] args) throws IOException {
+        if (WorldGenErase.pending(MinecraftServer.getServer().storageSource)) {
+            throw new IllegalArgumentException("Запланировано удаление чанков при следующем запуске.");
+        }
         if (job != null) throw new IllegalArgumentException("Сначала дождитесь завершения или остановите текущую задачу.");
         if (args.length != 1 && args.length != 3) {
             throw new IllegalArgumentException("Использование: /worldgen generate [<width> <depth> | on | off | toggle].");
@@ -284,6 +299,51 @@ public final class WorldGenCommand extends Command {
         next.running = true;
         job = next;
         sender.sendMessage("Начата предгенерация: " + next.targets.size() + " чанков, миров: " + anchors.size() + ".");
+    }
+
+    private static void erase(CommandSender sender, String[] args) throws IOException {
+        if (args.length != 3 && (args.length != 4 || !args[3].equalsIgnoreCase("force"))) {
+            throw new IllegalArgumentException("/worldgen erase <width> <depth> [force]");
+        }
+        if (job != null) throw new IllegalArgumentException("Сначала остановите текущую задачу предгенерации.");
+        int w = Integer.parseInt(args[1]), d = Integer.parseInt(args[2]);
+        List<WorldGenPlan.Anchor> anchors = new ArrayList<>();
+        for (World world : selectedWorlds(sender)) {
+            Location spawn = world.getSpawnLocation();
+            anchors.add(new WorldGenPlan.Anchor(world.getUID(), centerX == null ? spawn.getBlockX() : centerX,
+                centerZ == null ? spawn.getBlockZ() : centerZ));
+        }
+        Job selection = new Job(new Selection(List.copyOf(anchors), w, d, shape, method));
+        if (args.length == 3) {
+            sender.sendMessage("ВНИМАНИЕ: будут УДАЛЕНЫ целые чанки, постройки, сущности и точки интереса: "
+                + selection.targets.size() + " чанков в " + selectedWorlds(sender).stream().map(World::getName).toList()
+                + ". Удаление только при следующем запуске, с резервной копией. Для подтверждения: /worldgen erase "
+                + w + " " + d + " force");
+            return;
+        }
+        var storage = MinecraftServer.getServer().storageSource;
+        var targets = new ArrayList<WorldGenErase.Target>();
+        for (WorldGenPlan.Target target : selection.targets) {
+            World world = loadedWorld(target.world());
+            var dimension = ((org.bukkit.craftbukkit.CraftWorld) world).getHandle().dimension();
+            if (!world.getWorldFolder().toPath().toRealPath().equals(storage.getDimensionPath(dimension).toRealPath())) {
+                throw new IllegalArgumentException("Мир не принадлежит текущему хранилищу сервера: " + world.getName());
+            }
+            // Refuse known player/spawn chunks even with force.
+            Location spawn = world.getSpawnLocation();
+            if ((spawn.getBlockX() >> 4) == target.x() && (spawn.getBlockZ() >> 4) == target.z()) {
+                throw new IllegalArgumentException("Область содержит чанк спавна. Выберите другой центр.");
+            }
+            for (Player player : world.getPlayers()) {
+                Location location = player.getLocation();
+                if ((location.getBlockX() >> 4) == target.x() && (location.getBlockZ() >> 4) == target.z()) {
+                    throw new IllegalArgumentException("Область содержит игрока: " + player.getName());
+                }
+            }
+            targets.add(new WorldGenErase.Target(dimension, target.x(), target.z()));
+        }
+        WorldGenErase.schedule(storage, targets);
+        sender.sendMessage("Удаление " + targets.size() + " чанков запланировано на следующий запуск. Сервер не перезапускается автоматически.");
     }
 
     private static void validateBorder(WorldGenPlan.Anchor anchor, int width, int depth) {
@@ -308,6 +368,9 @@ public final class WorldGenCommand extends Command {
 
     private static void status(CommandSender sender) {
         Job current = job;
+        if (WorldGenErase.pending(MinecraftServer.getServer().storageSource)) {
+            sender.sendMessage("Удаление чанков запланировано на следующий запуск.");
+        }
         sender.sendMessage("Генерация: " + (RzmcConfig.rzmcWorldGenEnabled ? "включена" : "отключена")
             + ", отправка чанков: " + (RzmcConfig.rzmcChunkLoadingEnabled ? "включена" : "отключена"));
         if (current == null) {
@@ -491,7 +554,8 @@ public final class WorldGenCommand extends Command {
     public List<String> tabComplete(CommandSender sender, String alias, String[] args, Location location) {
         if (!testPermissionSilent(sender) || args.length == 0) return List.of();
         List<String> candidates = List.of();
-        if (args.length == 1) candidates = List.of("generate", "loading", "select", "pause", "resume", "stop", "cancel", "status");
+        if (args.length == 1) candidates = List.of("generate", "erase", "loading", "select", "pause", "resume", "stop", "cancel", "status");
+        else if (args[0].equalsIgnoreCase("erase") && args.length == 4) candidates = List.of("force");
         else if (args[0].equalsIgnoreCase("generate") && args.length == 2) candidates = List.of("on", "off", "toggle");
         else if (args[0].equalsIgnoreCase("loading") && args.length == 2) candidates = List.of("enable", "disable", "on", "off", "toggle");
         else if (args[0].equalsIgnoreCase("select")) {

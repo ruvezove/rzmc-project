@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 20:23:38 +0500
+Subject: [PATCH] RZMC: Schedule confirmed offline chunk erase under world lock
+
+
+diff --git a/net/minecraft/server/Main.java b/net/minecraft/server/Main.java
+index 7207238..89cc937 100644
+--- a/net/minecraft/server/Main.java
++++ b/net/minecraft/server/Main.java
+@@ -236,6 +236,14 @@ public class Main {
+                 System.exit(1);
+                 return;
+             }
++            try {
++                org.purpurmc.purpur.command.WorldGenErase.applyLocked(access);
++            } catch (IOException | RuntimeException failure) {
++                access.close();
++                LOGGER.error("RZMC offline chunk erase refused startup. Preserve the backup and review the pending task.", failure);
++                System.exit(1);
++                return;
++            }
+             Dynamic<?> levelDataTag;
+             if (access.hasWorldData()) {
+                 Dynamic<?> levelDataUnfixed;
+diff --git a/net/minecraft/server/commands/WorldBorderCommand.java b/net/minecraft/server/commands/WorldBorderCommand.java
+index ab7e642..9274674 100644
+--- a/net/minecraft/server/commands/WorldBorderCommand.java
++++ b/net/minecraft/server/commands/WorldBorderCommand.java
+@@ -50,6 +50,7 @@ public class WorldBorderCommand {
+         dispatcher.register(
+             Commands.literal("worldborder")
+                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
++                .then(org.purpurmc.purpur.command.WorldGenCommand.eraseCommand())
+                 .then(
+                     Commands.literal("add")
+                         .then(
