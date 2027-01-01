@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:28:38 +0500
+Subject: [PATCH] RZMC v0.63: Reduce raid, entity, waypoint, village and
+ advancement work
+
+Port from the previous RZMC source tree; original patches: 0260-RZMC-043-original-audit-046b.patch, 0261-RZMC-043-original-audit-048b.patch, 0262-RZMC-043-original-audit-047b.patch, 0264-RZMC-043-original-audit-221c.patch, 0265-RZMC-043-original-audit-060.patch, 0267-RZMC-043-original-audit-059.patch, 0268-RZMC-043-original-audit-222.patch
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+index 5b7ed8e..1ae1001 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+@@ -116,13 +116,19 @@ public final class ChunkEntitySlices {
+         }
+ 
+         final ListTag entitiesTag = new ListTag();
+-        final java.util.Map<net.minecraft.world.entity.EntityType<?>, Integer> savedEntityCounts = new java.util.HashMap<>(); // Paper - Entity load/save limit per chunk
++        java.util.Map<net.minecraft.world.entity.EntityType<?>, Integer> savedEntityCounts = null; // Paper - Entity load/save limit per chunk
+         try (final ProblemReporter.ScopedCollector scopedCollector = new ProblemReporter.ScopedCollector(ChunkAccess.problemPath(chunkPos), LOGGER)) {
+             for (final Entity entity : PlatformHooks.get().modifySavedEntities(world, chunkPos.x(), chunkPos.z(), entities)) {
+                 // Paper start - Entity load/save limit per chunk
+                 final EntityType<?> entityType = entity.getType();
+                 final int saveLimit = world.paperConfig().chunks.entityPerChunkSaveLimit.getOrDefault(entityType, -1);
+                 if (saveLimit > -1) {
++                    if (saveLimit == 0) {
++                        continue;
++                    }
++                    if (savedEntityCounts == null) {
++                        savedEntityCounts = new java.util.HashMap<>();
++                    }
+                     if (savedEntityCounts.getOrDefault(entityType, 0) >= saveLimit) {
+                         continue;
+                     }
+diff --git a/net/minecraft/advancements/AdvancementProgress.java b/net/minecraft/advancements/AdvancementProgress.java
+index b6ca9b6..66e12f9 100644
+--- a/net/minecraft/advancements/AdvancementProgress.java
++++ b/net/minecraft/advancements/AdvancementProgress.java
+@@ -8,7 +8,6 @@ import io.netty.buffer.ByteBuf;
+ import java.time.Instant;
+ import java.time.ZoneId;
+ import java.time.format.DateTimeFormatter;
+-import java.util.Comparator;
+ import java.util.HashMap;
+ import java.util.List;
+ import java.util.Locale;
+@@ -59,10 +58,20 @@ public class AdvancementProgress implements Comparable<AdvancementProgress> {
+ 
+     public void update(final AdvancementRequirements requirements) {
+         Set<String> names = requirements.names();
+-        this.criteria.entrySet().removeIf(entry -> !names.contains(entry.getKey()));
+-
+-        for (String name : names) {
+-            this.criteria.putIfAbsent(name, new CriterionProgress());
++        if (this.criteria.isEmpty()) {
++            for (String name : names) {
++                this.criteria.putIfAbsent(name, new CriterionProgress());
++            }
++        } else {
++            this.criteria.entrySet().removeIf(entry -> !names.contains(entry.getKey()));
++            // After removal every remaining name belongs to the new requirements.
++            if (this.criteria.size() != names.size()) {
++                for (String name : names) {
++                    if (this.criteria.get(name) == null) {
++                        this.criteria.putIfAbsent(name, new CriterionProgress());
++                    }
++                }
++            }
+         }
+ 
+         this.requirements = requirements;
+@@ -169,7 +178,14 @@ public class AdvancementProgress implements Comparable<AdvancementProgress> {
+     }
+ 
+     public @Nullable Instant getFirstProgressDate() {
+-        return this.criteria.values().stream().map(CriterionProgress::getObtained).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
++        Instant first = null;
++        for (CriterionProgress progress : this.criteria.values()) {
++            Instant obtained = progress.getObtained();
++            if (obtained != null && (first == null || obtained.isBefore(first))) {
++                first = obtained;
++            }
++        }
++        return first;
+     }
+ 
+     @Override
+diff --git a/net/minecraft/server/waypoints/ServerWaypointManager.java b/net/minecraft/server/waypoints/ServerWaypointManager.java
+index b9748a3..f9ac7f7 100644
+--- a/net/minecraft/server/waypoints/ServerWaypointManager.java
++++ b/net/minecraft/server/waypoints/ServerWaypointManager.java
+@@ -4,7 +4,6 @@ import com.google.common.collect.HashBasedTable;
+ import com.google.common.collect.ImmutableSet;
+ import com.google.common.collect.Sets;
+ import com.google.common.collect.Table;
+-import com.google.common.collect.Tables;
+ import com.google.common.collect.Sets.SetView;
+ import java.util.HashSet;
+ import java.util.Map;
+@@ -41,7 +40,7 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+     public void updateWaypoint(final WaypointTransmitter waypoint) {
+         if (!this.locatorBarEnabled) return; // Paper - optimize ServerWaypointManager with locator bar disabled
+         if (this.waypoints.contains(waypoint)) {
+-            Map<ServerPlayer, WaypointTransmitter.Connection> playerConnection = Tables.transpose(this.connections).row(waypoint);
++            Map<ServerPlayer, WaypointTransmitter.Connection> playerConnection = this.connections.column(waypoint);
+             SetView<ServerPlayer> potentialPlayers = Sets.difference(this.players, playerConnection.keySet());
+ 
+             for (Entry<ServerPlayer, WaypointTransmitter.Connection> waypointConnection : ImmutableSet.copyOf(playerConnection.entrySet())) {
+@@ -57,7 +56,7 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+     @Override
+     public void untrackWaypoint(final WaypointTransmitter waypoint) {
+         this.connections.column(waypoint).forEach((player, connection) -> connection.disconnect());
+-        Tables.transpose(this.connections).row(waypoint).clear();
++        this.connections.column(waypoint).clear();
+         this.waypoints.remove(waypoint);
+     }
+ 
+diff --git a/net/minecraft/world/entity/ai/behavior/AcquirePoi.java b/net/minecraft/world/entity/ai/behavior/AcquirePoi.java
+index 08c99d3..11c4f62 100644
+--- a/net/minecraft/world/entity/ai/behavior/AcquirePoi.java
++++ b/net/minecraft/world/entity/ai/behavior/AcquirePoi.java
+@@ -97,6 +97,10 @@ public class AcquirePoi {
+                         // Paper start - optimise POI searches
+                         java.util.List<Pair<Holder<PoiType>, BlockPos>> poiPositionsRaw = new java.util.ArrayList<>();
+                         ca.spottedleaf.moonrise.patches.poi_lookup.PoiAccess.findNearestPoiPositions(poiManager, poiType, cacheTest, body.blockPosition(), level.purpurConfig.villagerAcquirePoiSearchRadius, (double)((long)level.purpurConfig.villagerAcquirePoiSearchRadius * (long)level.purpurConfig.villagerAcquirePoiSearchRadius), PoiManager.Occupancy.HAS_SPACE, ca.spottedleaf.moonrise.patches.poi_lookup.PoiAccess.LOAD_FOR_SEARCHING, 5, poiPositionsRaw); // Purpur - Configurable villager search radius
++                        if (poiPositionsRaw.isEmpty()) {
++                            return true;
++                        }
++
+                         Set<Pair<Holder<PoiType>, BlockPos>> poiPositions = new java.util.HashSet<>(poiPositionsRaw.size());
+                         for (Pair<Holder<PoiType>, BlockPos> pair : poiPositionsRaw) {
+                             if (validPoi.test(level, pair.getSecond())) {
+diff --git a/net/minecraft/world/entity/npc/villager/Villager.java b/net/minecraft/world/entity/npc/villager/Villager.java
+index ee5af47..70f866d 100644
+--- a/net/minecraft/world/entity/npc/villager/Villager.java
++++ b/net/minecraft/world/entity/npc/villager/Villager.java
+@@ -1041,11 +1041,13 @@ public class Villager extends AbstractVillager implements VillagerDataHolder, Re
+         if (this.wantsToSpawnGolem(timestamp)) {
+             AABB villagerSearchBox = this.getBoundingBox().inflate(10.0, 10.0, 10.0);
+             List<Villager> nearbyVillagers = level.getEntitiesOfClass(Villager.class, villagerSearchBox);
+-            List<Villager> nearbyVillagersThatWantAGolem = nearbyVillagers.stream()
+-                .filter(villager -> villager.wantsToSpawnGolem(timestamp))
+-                .limit(5L)
+-                .toList();
+-            if (nearbyVillagersThatWantAGolem.size() >= villagersNeededToAgree) {
++            int willing = 0;
++            for (Villager villager : nearbyVillagers) {
++                if (villager.wantsToSpawnGolem(timestamp) && ++willing == 5) {
++                    break;
++                }
++            }
++            if (willing >= villagersNeededToAgree) {
+                 if (SpawnUtil.trySpawnMob( // Paper - Set Golem Last Seen to stop it from spawning another one - switch to isPresent
+                         EntityTypes.IRON_GOLEM,
+                         EntitySpawnReason.MOB_SUMMONED,
+diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
+index 1e509c4..8f12462 100644
+--- a/net/minecraft/world/entity/raid/Raids.java
++++ b/net/minecraft/world/entity/raid/Raids.java
+@@ -77,7 +77,7 @@ public class Raids extends SavedData {
+     public void tick(final ServerLevel level) {
+         this.tick++;
+         // Purpur start - Raid cooldown setting
+-        if (level.purpurConfig.raidCooldownSeconds != 0 && this.tick % 20 == 0) {
++        if (level.purpurConfig.raidCooldownSeconds != 0 && this.tick % 20 == 0 && !this.playerCooldowns.isEmpty()) {
+             com.google.common.collect.ImmutableMap.copyOf(playerCooldowns).forEach((uuid, i) -> {
+                 if (i < 1) {
+                     playerCooldowns.remove(uuid);
