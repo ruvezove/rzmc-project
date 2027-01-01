@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:58:42 +0500
+Subject: [PATCH] RZMC v0.24: Validate registry configuration state
+
+Backport reference: https://github.com/PaperMC/Paper/commit/abd2eee5
+
+diff --git a/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java b/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
+index 50850a8..7bc5fb0 100644
+--- a/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
+@@ -180,7 +180,7 @@ public class ServerConfigurationPacketListenerImpl extends ServerCommonPacketLis
+     @Override
+     public void handleSelectKnownPacks(final ServerboundSelectKnownPacks packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.server.packetProcessor());
+-        if (this.synchronizeRegistriesTask == null) {
++        if (this.synchronizeRegistriesTask == null || this.currentTask != this.synchronizeRegistriesTask) { // Paper - validate before sending
+             throw new IllegalStateException("Unexpected response from client: received pack selection, but no negotiation ongoing");
+         }
+ 
