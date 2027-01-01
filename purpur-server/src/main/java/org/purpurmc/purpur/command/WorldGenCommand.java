@@ -71,7 +71,7 @@ public final class WorldGenCommand extends Command {
         root.then(generate);
         root.then(eraseCommand());
         var loading = Commands.literal("loading");
-        for (String action : List.of("enable", "disable", "on", "off", "toggle")) loading.then(Commands.literal(action).executes(run));
+        for (String action : List.of("on", "off", "toggle")) loading.then(Commands.literal(action).executes(run));
         root.then(loading);
         var select = Commands.literal("select").executes(run);
         select.then(Commands.literal("shape").then(Commands.argument("shape", StringArgumentType.word())
@@ -135,8 +135,8 @@ public final class WorldGenCommand extends Command {
             String action = args.length == 0 ? "status" : args[0].toLowerCase(Locale.ROOT);
             if (action.equals("loading") && args.length == 2) {
                 String mode = args[1].toLowerCase(Locale.ROOT);
-                if (!List.of("enable", "disable", "on", "off", "toggle").contains(mode)) throw new IllegalArgumentException("/worldgen loading <enable|disable|on|off|toggle>");
-                RzmcConfig.rzmcChunkLoadingEnabled = mode.equals("enable") || mode.equals("on") || (mode.equals("toggle") && !RzmcConfig.rzmcChunkLoadingEnabled);
+                if (!List.of("on", "off", "toggle").contains(mode)) throw new IllegalArgumentException("/worldgen loading <on|off|toggle>");
+                RzmcConfig.rzmcChunkLoadingEnabled = mode.equals("on") || (mode.equals("toggle") && !RzmcConfig.rzmcChunkLoadingEnabled);
                 sender.sendMessage(RzmcConfig.rzmcChunkLoadingEnabled ? "Отправка чанков игрокам включена."
                     : "Отправка новых пакетов чанков игрокам отключена. Уже полученные чанки не удаляются.");
                 return true;
@@ -557,7 +557,7 @@ public final class WorldGenCommand extends Command {
         if (args.length == 1) candidates = List.of("generate", "erase", "loading", "select", "pause", "resume", "stop", "cancel", "status");
         else if (args[0].equalsIgnoreCase("erase") && args.length == 4) candidates = List.of("force");
         else if (args[0].equalsIgnoreCase("generate") && args.length == 2) candidates = List.of("on", "off", "toggle");
-        else if (args[0].equalsIgnoreCase("loading") && args.length == 2) candidates = List.of("enable", "disable", "on", "off", "toggle");
+        else if (args[0].equalsIgnoreCase("loading") && args.length == 2) candidates = List.of("on", "off", "toggle");
         else if (args[0].equalsIgnoreCase("select")) {
             if (args.length == 2) candidates = List.of("shape", "method", "world", "worlds", "center", "spawn");
             else if (args.length == 3 && args[1].equalsIgnoreCase("shape")) candidates = Arrays.stream(WorldGenPlan.Shape.values()).map(WorldGenCommand::token).toList();
