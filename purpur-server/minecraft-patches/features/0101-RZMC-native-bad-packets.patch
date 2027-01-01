@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 17:18:54 +0500
+Subject: [PATCH] RZMC v0.87: Add native inbound BadPackets integrity
+ validation
+
+
+diff --git a/net/minecraft/network/PacketDecoder.java b/net/minecraft/network/PacketDecoder.java
+index 662c750..217a4f8 100644
+--- a/net/minecraft/network/PacketDecoder.java
++++ b/net/minecraft/network/PacketDecoder.java
+@@ -35,6 +35,10 @@ public class PacketDecoder<T extends PacketListener> extends ByteToMessageDecode
+         }
+ 
+         PacketType<? extends Packet<? super T>> packetId = packet.type();
++        if (org.purpurmc.purpur.PurpurConfig.rzmcNativeBadPackets
++            && this.protocolInfo.flow() == net.minecraft.network.protocol.PacketFlow.SERVERBOUND) {
++            org.purpurmc.purpur.network.NativeBadPackets.validate(this.protocolInfo.flow(), packet, packetId);
++        }
+         JvmProfiler.INSTANCE.onPacketReceived(this.protocolInfo.id(), packetId, ctx.channel().remoteAddress(), readableBytes);
+         if (input.readableBytes() > 0) {
+             throw new IOException(

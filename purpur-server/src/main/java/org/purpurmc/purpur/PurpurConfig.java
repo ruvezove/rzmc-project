@@ -131,6 +131,12 @@ public class PurpurConfig {
         return config.getString(path, config.getString(path));
     }
 
+    // Read by Netty threads; config reloads must publish changes safely.
+    public static volatile boolean rzmcNativeBadPackets = true;
+    private static void rzmcNativeBadPacketsSettings() {
+        rzmcNativeBadPackets = getBoolean("settings.security.native-bad-packets", true);
+    }
+
     private static boolean getBoolean(String path, boolean def) {
         config.addDefault(path, def);
         return config.getBoolean(path, config.getBoolean(path));
