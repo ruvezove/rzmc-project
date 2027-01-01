@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 18:19:43 +0500
+Subject: [PATCH] BugFix v0.88: Synchronize writable book use cooldown with
+ clients
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 2d3beef..c5da566 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -527,6 +527,12 @@ public class ServerPlayerGameMode {
+         try {
+             result = itemStack.use(level, player, hand);
+             rzmcAccepted = result.consumesAction();
++            if (rzmcBook && rzmcAccepted) {
++                var cooldowns = player.getCooldowns();
++                if (cooldowns.getRemainingCooldown(cooldowns.getCooldownGroup(stackBeforeUse)) < 4) {
++                    cooldowns.addCooldown(stackBeforeUse, 4);
++                }
++            }
+             if (rzmcReserved && rzmcAccepted && rzmcOverride != null
+                 && !player.getCooldowns().isOnCooldown(stackBeforeUse)) {
+                 player.getCooldowns().addCooldown(stackBeforeUse, rzmcDelay);
