@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:49:48 +0500
+Subject: [PATCH] RZMC v1.08: Entity and Bukkit data operations
+
+
+diff --git a/net/minecraft/server/bossevents/CustomBossEvent.java b/net/minecraft/server/bossevents/CustomBossEvent.java
+index ba3ec6e..80c07de 100644
+--- a/net/minecraft/server/bossevents/CustomBossEvent.java
++++ b/net/minecraft/server/bossevents/CustomBossEvent.java
+@@ -121,16 +121,7 @@ public class CustomBossEvent extends ServerBossEvent {
+         }
+ 
+         for (ServerPlayer player : players) {
+-            boolean found = false;
+-
+-            for (UUID uuid : this.players) {
+-                if (player.getUUID().equals(uuid)) {
+-                    found = true;
+-                    break;
+-                }
+-            }
+-
+-            if (!found) {
++            if (!this.players.contains(player.getUUID())) {
+                 toAdd.add(player);
+             }
+         }
+diff --git a/net/minecraft/world/entity/animal/allay/Allay.java b/net/minecraft/world/entity/animal/allay/Allay.java
+index 4ad9a8d..3bb9675 100644
+--- a/net/minecraft/world/entity/animal/allay/Allay.java
++++ b/net/minecraft/world/entity/animal/allay/Allay.java
+@@ -276,7 +276,7 @@ public class Allay extends PathfinderMob implements InventoryCarrier, VibrationS
+             this.heal(1.0F, org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.REGEN); // CraftBukkit
+         }
+ 
+-        if (this.isDancing() && this.shouldStopDancing() && this.tickCount % 20 == 0) {
++        if (this.isDancing() && this.tickCount % 20 == 0 && this.shouldStopDancing()) {
+             this.setDancing(false);
+             this.jukeboxPos = null;
+         }
+diff --git a/net/minecraft/world/item/alchemy/PotionContents.java b/net/minecraft/world/item/alchemy/PotionContents.java
+index c8b2a54..849e832 100644
+--- a/net/minecraft/world/item/alchemy/PotionContents.java
++++ b/net/minecraft/world/item/alchemy/PotionContents.java
+@@ -111,6 +111,14 @@ public record PotionContents(Optional<Holder<Potion>> potion, Optional<Integer>
+         }
+     }
+ 
++    public PotionContents withCustomColor(final Optional<Integer> color) {
++        return new PotionContents(this.potion, color, this.customEffects, this.customName);
++    }
++
++    public PotionContents withoutPotion() {
++        return new PotionContents(Optional.empty(), this.customColor, this.customEffects, this.customName);
++    }
++
+     public PotionContents withPotion(final Holder<Potion> potion) {
+         return new PotionContents(Optional.of(potion), this.customColor, this.customEffects, this.customName);
+     }
+diff --git a/net/minecraft/world/level/block/NoteBlock.java b/net/minecraft/world/level/block/NoteBlock.java
+index 6d13a88..5893a57 100644
+--- a/net/minecraft/world/level/block/NoteBlock.java
++++ b/net/minecraft/world/level/block/NoteBlock.java
+@@ -142,8 +142,20 @@ public class NoteBlock extends Block {
+         }
+     }
+ 
++    private static final float[] NOTE_PITCHES = new float[25];
++    static {
++        for (int note = 0; note < NOTE_PITCHES.length; note++) {
++            NOTE_PITCHES[note] = calculatePitch(note);
++        }
++    }
++
++    private static float calculatePitch(final int note) {
++        return (float)Math.pow(2.0, (note - 12) / 12.0);
++    }
++
+     public static float getPitchFromNote(final int twoOctaveRangeNote) {
+-        return (float)Math.pow(2.0, (twoOctaveRangeNote - 12) / 12.0);
++        return twoOctaveRangeNote >= 0 && twoOctaveRangeNote < NOTE_PITCHES.length
++            ? NOTE_PITCHES[twoOctaveRangeNote] : calculatePitch(twoOctaveRangeNote);
+     }
+ 
+     @Override

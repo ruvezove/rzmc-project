@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:49:48 +0500
+Subject: [PATCH] RZMC v1.08: Entity and Bukkit data operations
+
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftDecoratedPot.java b/src/main/java/org/bukkit/craftbukkit/block/CraftDecoratedPot.java
+index 32560e1de..6b83cc933 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftDecoratedPot.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftDecoratedPot.java
+@@ -120,7 +120,15 @@ public class CraftDecoratedPot extends CraftBlockEntityState<DecoratedPotBlockEn
+ 
+     @Override
+     public List<Material> getShards() {
+-        return List.copyOf(this.getSherds().values());
++        PotDecorations decorations = this.getSnapshot().getDecorations();
++        Function<ItemStackTemplate, Material> toMaterial = template -> CraftItemType.minecraftToBukkit(template.item().value());
++        // Preserve the former EnumMap iteration order.
++        return List.of(
++            decorations.back().map(toMaterial).orElse(Material.BRICK),
++            decorations.left().map(toMaterial).orElse(Material.BRICK),
++            decorations.right().map(toMaterial).orElse(Material.BRICK),
++            decorations.front().map(toMaterial).orElse(Material.BRICK)
++        );
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftAreaEffectCloud.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftAreaEffectCloud.java
+index 89d3feb74..8d6285114 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftAreaEffectCloud.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftAreaEffectCloud.java
+@@ -130,7 +130,7 @@ public class CraftAreaEffectCloud extends CraftEntity implements AreaEffectCloud
+     @Override
+     public void setColor(Color color) {
+         PotionContents current = this.potionContents();
+-        this.getHandle().setPotionContents(new PotionContents(current.potion(), Optional.ofNullable(color).map(Color::asRGB), current.customEffects(), current.customName()));
++        this.getHandle().setPotionContents(current.withCustomColor(Optional.ofNullable(color).map(Color::asRGB)));
+     }
+ 
+     @Override
+@@ -203,7 +203,7 @@ public class CraftAreaEffectCloud extends CraftEntity implements AreaEffectCloud
+             this.getHandle().setPotionContents(this.potionContents().withPotion(CraftPotionType.bukkitToMinecraftHolder(potionType)));
+         } else {
+             PotionContents current = this.potionContents();
+-            this.getHandle().setPotionContents(new PotionContents(Optional.empty(), current.customColor(), current.customEffects(), current.customName()));
++            this.getHandle().setPotionContents(current.withoutPotion());
+         }
+     }
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/map/CraftMapRenderer.java b/src/main/java/org/bukkit/craftbukkit/map/CraftMapRenderer.java
+index c65180fb6..9cf995aaf 100644
+--- a/src/main/java/org/bukkit/craftbukkit/map/CraftMapRenderer.java
++++ b/src/main/java/org/bukkit/craftbukkit/map/CraftMapRenderer.java
+@@ -30,8 +30,8 @@ public class CraftMapRenderer extends MapRenderer {
+ 
+         // Cursors
+         MapCursorCollection cursors = canvas.getCursors();
+-        while (cursors.size() > 0) {
+-            cursors.removeCursor(cursors.getCursor(0));
++        if (cursors.size() != 0) {
++            cursors.clear();
+         }
+ 
+         for (String key : this.worldMap.decorations.keySet()) {
+diff --git a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboard.java b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboard.java
+index f2878a49f..3d9f18ec6 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboard.java
++++ b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboard.java
+@@ -66,30 +66,24 @@ public final class CraftScoreboard implements org.bukkit.scoreboard.Scoreboard {
+     public ImmutableSet<Objective> getObjectivesByCriteria(String criteria) {
+         Preconditions.checkArgument(criteria != null, "Criteria name cannot be null");
+ 
+-        ImmutableSet.Builder<Objective> result = ImmutableSet.builder();
+-        for (net.minecraft.world.scores.Objective objective : this.getHandle().getObjectives()) {
+-            CraftObjective craftObjective = new CraftObjective(this, objective);
+-
+-            if (craftObjective.getCriteria().equals(criteria)) {
+-                result.add(craftObjective);
+-            }
+-        }
+-        return result.build();
++        return this.findObjectives(criteria);
+     }
+ 
+     @Override
+     public ImmutableSet<Objective> getObjectivesByCriteria(Criteria criteria) {
+         Preconditions.checkArgument(criteria != null, "Criteria cannot be null");
+ 
++        // CraftCriteria.equals requires a CraftCriteria with the same name.
++        return criteria instanceof CraftCriteria ? this.findObjectives(criteria.getName()) : ImmutableSet.of();
++    }
++
++    private ImmutableSet<Objective> findObjectives(String name) {
+         ImmutableSet.Builder<Objective> result = ImmutableSet.builder();
+         for (net.minecraft.world.scores.Objective objective : this.getHandle().getObjectives()) {
+-            CraftObjective craftObjective = new CraftObjective(this, objective);
+-
+-            if (craftObjective.getTrackedCriteria().equals(criteria)) {
+-                result.add(craftObjective);
++            if (objective.getCriteria().getName().equals(name)) {
++                result.add(new CraftObjective(this, objective));
+             }
+         }
+-
+         return result.build();
+     }
+ 

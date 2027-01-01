@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 01:49:48 +0500
+Subject: [PATCH] RZMC v1.08: Entity and Bukkit data operations
+
+
+diff --git a/src/main/java/org/bukkit/map/MapCursorCollection.java b/src/main/java/org/bukkit/map/MapCursorCollection.java
+index f95a9aaa0..90cc721a2 100644
+--- a/src/main/java/org/bukkit/map/MapCursorCollection.java
++++ b/src/main/java/org/bukkit/map/MapCursorCollection.java
+@@ -32,6 +32,13 @@ public final class MapCursorCollection {
+         return cursors.get(index);
+     }
+ 
++    /**
++     * Removes all cursors from this collection.
++     */
++    public void clear() {
++        this.cursors.clear();
++    }
++
+     /**
+      * Remove a cursor from the collection.
+      *
