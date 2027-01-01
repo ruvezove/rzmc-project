@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:28:39 +0500
+Subject: [PATCH] RZMC v0.64: Remove redundant dimension save executor query
+
+Port from the previous RZMC source tree; original patches: 0269-RZMC-043-original-audit-071.patch
+
+diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
+index f140206..3adbc72 100644
+--- a/net/minecraft/world/level/storage/SavedDataStorage.java
++++ b/net/minecraft/world/level/storage/SavedDataStorage.java
+@@ -1,6 +1,5 @@
+ package net.minecraft.world.level.storage;
+ 
+-import com.google.common.collect.Iterables;
+ import com.mojang.datafixers.DataFixer;
+ import com.mojang.logging.LogUtils;
+ import com.mojang.serialization.Codec;
+@@ -11,12 +10,9 @@ import java.io.InputStream;
+ import java.io.PushbackInputStream;
+ import java.nio.file.Files;
+ import java.nio.file.Path;
+-import java.util.ArrayList;
+ import java.util.HashMap;
+-import java.util.List;
+ import java.util.Map;
+ import java.util.Optional;
+-import java.util.Map.Entry;
+ import java.util.concurrent.CompletableFuture;
+ import net.minecraft.SharedConstants;
+ import net.minecraft.core.HolderLookup;
+@@ -30,7 +26,6 @@ import net.minecraft.resources.Identifier;
+ import net.minecraft.resources.RegistryOps;
+ import net.minecraft.util.FastBufferedInputStream;
+ import net.minecraft.util.FileUtil;
+-import net.minecraft.util.Mth;
+ import net.minecraft.util.Util;
+ import net.minecraft.util.datafix.DataFixTypes;
+ import net.minecraft.world.level.saveddata.SavedData;
+@@ -168,34 +163,15 @@ public class SavedDataStorage implements AutoCloseable {
+             return this.pendingWriteFuture.copy().thenRun(this::checkWriteFailures);
+         }
+ 
+-        int threads = Util.maxAllowedExecutorThreads();
+-        int taskCount = tagsToSave.size();
+-        if (false && taskCount > threads) { // Paper - Separate dimension data IO pool; just throw them into the fixed pool queue
+-            this.pendingWriteFuture = this.pendingWriteFuture.thenCompose(ignored -> {
+-                List<CompletableFuture<?>> tasks = new ArrayList<>(threads);
+-                int bucketSize = Mth.positiveCeilDiv(taskCount, threads);
+-
+-                for (List<Entry<SavedDataType<?>, CompoundTag>> entries : Iterables.partition(tagsToSave.entrySet(), bucketSize)) {
+-                    tasks.add(CompletableFuture.runAsync(() -> {
+-                        for (Entry<SavedDataType<?>, CompoundTag> entry : entries) {
+-                            this.tryWrite(entry.getKey(), entry.getValue());
+-                        }
+-                    }, Util.ioPool()));
+-                }
+-
+-                return CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new));
+-            });
+-        } else {
+-            this.pendingWriteFuture = this.pendingWriteFuture
+-                .thenCompose(
+-                    ignored -> CompletableFuture.allOf(
+-                        tagsToSave.entrySet()
+-                            .stream()
+-                            .map(entry -> CompletableFuture.runAsync(() -> this.tryWrite(entry.getKey(), entry.getValue()), Util.DIMENSION_DATA_IO_POOL)) // Paper - Separate dimension data IO pool
+-                            .toArray(CompletableFuture[]::new)
+-                    )
+-                );
+-        }
++        this.pendingWriteFuture = this.pendingWriteFuture
++            .thenCompose(
++                ignored -> CompletableFuture.allOf(
++                    tagsToSave.entrySet()
++                        .stream()
++                        .map(entry -> CompletableFuture.runAsync(() -> this.tryWrite(entry.getKey(), entry.getValue()), Util.DIMENSION_DATA_IO_POOL)) // Paper - Separate dimension data IO pool
++                        .toArray(CompletableFuture[]::new)
++                )
++            );
+ 
+         return this.pendingWriteFuture.copy().thenRun(this::checkWriteFailures);
+     }
