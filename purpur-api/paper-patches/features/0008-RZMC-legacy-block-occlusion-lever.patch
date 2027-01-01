@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:24:38 +0500
+Subject: [PATCH] RZMC v0.54: Restore Bukkit block occlusion and lever updates
+
+Port from the previous RZMC source tree; original patches: 0200-RZMC-051-issue-13790.patch
+
+diff --git a/src/main/java/org/bukkit/Material.java b/src/main/java/org/bukkit/Material.java
+index 53da2ebe1..6d0a27f06 100644
+--- a/src/main/java/org/bukkit/Material.java
++++ b/src/main/java/org/bukkit/Material.java
+@@ -13,7 +13,6 @@ import java.util.function.Consumer;
+ import java.util.function.Supplier;
+ import org.bukkit.attribute.Attribute;
+ import org.bukkit.attribute.AttributeModifier;
+-import org.bukkit.block.Block;
+ import org.bukkit.block.BlockType;
+ import org.bukkit.block.data.Ageable;
+ import org.bukkit.block.data.AnaloguePowerable;
+@@ -3524,22 +3523,11 @@ public enum Material implements Keyed, Translatable, net.kyori.adventure.transla
+     }
+ 
+     /**
+-     * Check if the material is a block and occludes light in the lighting engine.
++     * Check whether this material is a block whose default state can occlude.
+      * <p>
+-     * Generally speaking, most full blocks will occlude light. Non-full blocks are
+-     * not occluding (e.g. anvils, chests, tall grass, stairs, etc.), nor are specific
+-     * full blocks such as barriers or spawners which block light despite their texture.
+-     * <p>
+-     * An occluding block will have the following effects:
+-     * <ul>
+-     *   <li>Chests cannot be opened if an occluding block is above it.
+-     *   <li>Mobs cannot spawn inside of occluding blocks.
+-     *   <li>Only occluding blocks can be "powered" ({@link Block#isBlockPowered()}).
+-     * </ul>
+-     * This list may be inconclusive. For a full list of the side effects of an occluding
+-     * block, see the <a href="https://minecraft.wiki/w/Opacity">Minecraft Wiki</a>.
++     * See {@link BlockType#isOccluding()} for the meaning of this flag.
+      *
+-     * @return True if this material is a block and occludes light
++     * @return true if this material is a block and its default state can occlude
+      */
+     public boolean isOccluding() {
+         BlockType type = asBlockType();
+diff --git a/src/main/java/org/bukkit/block/BlockType.java b/src/main/java/org/bukkit/block/BlockType.java
+index f8cc6c85c..44163dabd 100644
+--- a/src/main/java/org/bukkit/block/BlockType.java
++++ b/src/main/java/org/bukkit/block/BlockType.java
+@@ -2869,22 +2869,13 @@ public interface BlockType extends Keyed, Translatable, net.kyori.adventure.tran
+     boolean isBurnable();
+ 
+     /**
+-     * Check if the block type occludes light in the lighting engine.
++     * Check the occlusion flag of the default state of this block type.
+      * <p>
+-     * Generally speaking, most full blocks will occlude light. Non-full blocks are
+-     * not occluding (e.g. anvils, chests, tall grass, stairs, etc.), nor are specific
+-     * full blocks such as barriers or spawners which block light despite their texture.
+-     * <p>
+-     * An occluding block will have the following effects:
+-     * <ul>
+-     *   <li>Chests cannot be opened if an occluding block is above it.
+-     *   <li>Mobs cannot spawn inside of occluding blocks.
+-     *   <li>Only occluding blocks can be "powered" ({@link Block#isBlockPowered()}).
+-     * </ul>
+-     * This list may be inconclusive. For a full list of the side effects of an occluding
+-     * block, see the <a href="https://minecraft.wiki/w/Opacity">Minecraft Wiki</a>.
++     * This matches {@link BlockData#isOccluding()} for the default state and
++     * is used in lighting and visual behavior. It does not describe the full
++     * collision shape or whether a state conducts redstone power.
+      *
+-     * @return True if this block type occludes light
++     * @return true if the default state can occlude, false otherwise
+      */
+     boolean isOccluding();
+ 

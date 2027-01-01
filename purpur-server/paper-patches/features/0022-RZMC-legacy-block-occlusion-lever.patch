@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:24:38 +0500
+Subject: [PATCH] RZMC v0.54: Restore Bukkit block occlusion and lever updates
+
+Port from the previous RZMC source tree; original patches: 0200-RZMC-051-issue-13790.patch, 0201-RZMC-14170-lever-api-physics.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftBlock.java b/src/main/java/org/bukkit/craftbukkit/block/CraftBlock.java
+index 0ab39922e..ed466d541 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftBlock.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftBlock.java
+@@ -20,6 +20,7 @@ import net.minecraft.world.level.LevelAccessor;
+ import net.minecraft.world.level.LightLayer;
+ import net.minecraft.world.level.SignalGetter;
+ import net.minecraft.world.level.block.LevelEvent;
++import net.minecraft.world.level.block.LeverBlock;
+ import net.minecraft.world.level.block.RedstoneWireBlock;
+ import net.minecraft.world.level.block.SaplingBlock;
+ import net.minecraft.world.level.block.state.BlockState;
+@@ -199,7 +200,18 @@ public class CraftBlock implements Block {
+             updateFlags |= net.minecraft.world.level.block.Block.UPDATE_KNOWN_SHAPE | net.minecraft.world.level.block.Block.UPDATE_SKIP_ON_PLACE;
+         }
+ 
+-        return level.setBlock(pos, newState, updateFlags);
++        // RZMC start - Notify the support of a lever changed through the public API
++        final BlockState previous = applyPhysics && newState.getBlock() instanceof LeverBlock
++            && level instanceof ServerLevel serverLevel && !serverLevel.captureTreeGeneration && !serverLevel.captureBlockStates
++            ? level.getBlockState(pos) : null;
++        final boolean changed = level.setBlock(pos, newState, updateFlags);
++        if (changed && previous != null && previous != newState && previous.getBlock() == newState.getBlock()
++            && newState.getBlock() instanceof LeverBlock lever && level instanceof ServerLevel serverLevel
++            && !serverLevel.captureTreeGeneration && !serverLevel.captureBlockStates && level.getBlockState(pos) == newState) {
++            lever.updateSupportNeighboursAfterApiChange(previous, newState, serverLevel, pos);
++        }
++        return changed;
++        // RZMC end - Notify the support of a lever changed through the public API
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftBlockType.java b/src/main/java/org/bukkit/craftbukkit/block/CraftBlockType.java
+index f210b4cf7..3af283238 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftBlockType.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftBlockType.java
+@@ -17,7 +17,6 @@ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.entity.player.Player;
+ import net.minecraft.world.item.Item;
+ import net.minecraft.world.item.Items;
+-import net.minecraft.world.level.EmptyBlockGetter;
+ import net.minecraft.world.level.block.Block;
+ import net.minecraft.world.level.block.Blocks;
+ import net.minecraft.world.level.block.Fallable;
+@@ -203,7 +202,7 @@ public class CraftBlockType<B extends @NonNull BlockData> extends HolderableBase
+ 
+     @Override
+     public boolean isOccluding() {
+-        return this.getHandle().defaultBlockState().isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
++        return this.getHandle().defaultBlockState().canOcclude();
+     }
+ 
+     @Override
+diff --git a/src/test/java/org/bukkit/craftbukkit/block/BlockTypeTest.java b/src/test/java/org/bukkit/craftbukkit/block/BlockTypeTest.java
+index cbc3dc039..f24cca228 100644
+--- a/src/test/java/org/bukkit/craftbukkit/block/BlockTypeTest.java
++++ b/src/test/java/org/bukkit/craftbukkit/block/BlockTypeTest.java
+@@ -3,6 +3,8 @@ package org.bukkit.craftbukkit.block;
+ import static org.bukkit.support.MatcherAssert.assertThat;
+ import static org.hamcrest.Matchers.is;
+ import java.lang.reflect.Field;
++import org.bukkit.Material;
++import org.bukkit.Registry;
+ import org.bukkit.block.BlockType;
+ import org.bukkit.support.environment.AllFeatures;
+ import org.junit.jupiter.api.Test;
+@@ -21,4 +23,16 @@ public class BlockTypeTest {
+             assertThat(actual, is(expected));
+         }
+     }
++
++    @Test
++    public void testDefaultOcclusion() {
++        for (BlockType type : Registry.BLOCK) {
++            boolean expected = type.createBlockData().isOccluding();
++            assertThat(type.isOccluding(), is(expected));
++            Material material = type.asMaterial();
++            if (material != null) {
++                assertThat(material.isOccluding(), is(expected));
++            }
++        }
++    }
+ }
