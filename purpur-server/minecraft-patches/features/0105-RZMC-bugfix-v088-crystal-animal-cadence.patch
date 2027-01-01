@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 17:55:57 +0500
+Subject: [PATCH] BugFix v0.88: Limit crystal placement, shearing and milking
+ cadence
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 05110d4..4756a12 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -46,6 +46,9 @@ public class ServerPlayerGameMode {
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcOpenBlockCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcBlockInteractionCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcSpawnEggCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcCrystalCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcShearCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcMilkCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private GameType gameModeForPlayer = GameType.DEFAULT_MODE;
+     private @Nullable GameType previousGameModeForPlayer;
+     private boolean isDestroyingBlock;
+@@ -677,13 +680,15 @@ public class ServerPlayerGameMode {
+ 
+             if (!itemStack.isEmpty() && !this.interactResult) { // Spigot -  add !this.interactResult SPIGOT-764
+                 UseOnContext context = new UseOnContext(player, hand, hitResult);
+-                final boolean rzmcEggReserved = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+-                    && itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem;
+-                if (rzmcEggReserved && !this.rzmcSpawnEggCadence.begin(this.level.getServer().getTickCount(), 4)) {
++                final boolean rzmcCrystal = itemStack.getItem() instanceof net.minecraft.world.item.EndCrystalItem;
++                final boolean rzmcPlacementReserved = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
++                    && (rzmcCrystal || itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem);
++                final var rzmcPlacementCadence = rzmcCrystal ? this.rzmcCrystalCadence : this.rzmcSpawnEggCadence;
++                if (rzmcPlacementReserved && !rzmcPlacementCadence.begin(this.level.getServer().getTickCount(), 4)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+                 }
+                 InteractionResult result;
+-                boolean rzmcEggAccepted = false;
++                boolean rzmcPlacementAccepted = false;
+                 try {
+                     if (player.hasInfiniteMaterials()) {
+                         int count = itemStack.getCount();
+@@ -698,9 +703,9 @@ public class ServerPlayerGameMode {
+                             }
+                         }
+                     }
+-                    rzmcEggAccepted = result.consumesAction();
++                    rzmcPlacementAccepted = result.consumesAction();
+                 } finally {
+-                    if (rzmcEggReserved) this.rzmcSpawnEggCadence.complete(rzmcEggAccepted);
++                    if (rzmcPlacementReserved) rzmcPlacementCadence.complete(rzmcPlacementAccepted);
+                 }
+ 
+                 if (result.consumesAction()) {
+@@ -719,6 +724,14 @@ public class ServerPlayerGameMode {
+         }
+     }
+ 
++    public org.purpurmc.purpur.network.NativeUseCadence rzmcShearCadence() {
++        return this.rzmcShearCadence;
++    }
++
++    public org.purpurmc.purpur.network.NativeUseCadence rzmcMilkCadence() {
++        return this.rzmcMilkCadence;
++    }
++
+     private InteractionResult rzmcRejectBlockUse(ServerPlayer player, Level level, BlockPos pos, BlockState state, InteractionHand hand) {
+         this.interactResult = true;
+         player.containerMenu.forceHeldSlot(hand);
+diff --git a/net/minecraft/world/entity/animal/cow/AbstractCow.java b/net/minecraft/world/entity/animal/cow/AbstractCow.java
+index 6120516..f4faa30 100644
+--- a/net/minecraft/world/entity/animal/cow/AbstractCow.java
++++ b/net/minecraft/world/entity/animal/cow/AbstractCow.java
+@@ -92,17 +92,29 @@ public abstract class AbstractCow extends Animal {
+         if (getRider() != null) return InteractionResult.PASS; // Purpur - Ridables
+         ItemStack itemStack = player.getItemInHand(hand);
+         if (itemStack.is(Items.BUCKET) && !this.isBaby()) {
+-            // CraftBukkit start - Got milk?
+-            org.bukkit.event.player.PlayerBucketFillEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerBucketFillEvent(player.level(), player, this.blockPosition(), this.blockPosition(), null, itemStack, Items.MILK_BUCKET, hand);
+-            if (event.isCancelled()) {
+-                player.containerMenu.sendAllDataToRemote(); // Paper - Fix inventory desync
+-                return tryRide(player, hand); // Purpur - Ridables
++            final var rzmcCadence = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
++                && player instanceof net.minecraft.server.level.ServerPlayer serverPlayer ? serverPlayer.gameMode.rzmcMilkCadence() : null;
++            if (rzmcCadence != null && !rzmcCadence.begin(player.level().getServer().getTickCount(), 4)) {
++                player.containerMenu.sendAllDataToRemote();
++                return InteractionResult.FAIL;
++            }
++            boolean rzmcAccepted = false;
++            try {
++                // CraftBukkit start - Got milk?
++                org.bukkit.event.player.PlayerBucketFillEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerBucketFillEvent(player.level(), player, this.blockPosition(), this.blockPosition(), null, itemStack, Items.MILK_BUCKET, hand);
++                if (event.isCancelled()) {
++                    player.containerMenu.sendAllDataToRemote(); // Paper - Fix inventory desync
++                    return tryRide(player, hand); // Purpur - Ridables
++                }
++                // CraftBukkit end
++                player.playSound(SoundEvents.COW_MILK, 1.0F, 1.0F);
++                ItemStack bucketOrMilkBucket = ItemUtils.createFilledResult(itemStack, player, org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getItemStack())); // CraftBukkit
++                player.setItemInHand(hand, bucketOrMilkBucket);
++                rzmcAccepted = true;
++                return InteractionResult.SUCCESS;
++            } finally {
++                if (rzmcCadence != null) rzmcCadence.complete(rzmcAccepted);
+             }
+-            // CraftBukkit end
+-            player.playSound(SoundEvents.COW_MILK, 1.0F, 1.0F);
+-            ItemStack bucketOrMilkBucket = ItemUtils.createFilledResult(itemStack, player, org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getItemStack())); // CraftBukkit
+-            player.setItemInHand(hand, bucketOrMilkBucket);
+-            return InteractionResult.SUCCESS;
+         // Purpur start - Cows eat mushrooms - feed mushroom to change to mooshroom
+         } else if (level().purpurConfig.cowFeedMushrooms > 0 && this.getType() != EntityTypes.MOOSHROOM && isMushroom(itemStack)) {
+             return this.feedMushroom(player, itemStack);
+diff --git a/net/minecraft/world/entity/animal/sheep/Sheep.java b/net/minecraft/world/entity/animal/sheep/Sheep.java
+index c062cff..ca5aff6 100644
+--- a/net/minecraft/world/entity/animal/sheep/Sheep.java
++++ b/net/minecraft/world/entity/animal/sheep/Sheep.java
+@@ -212,18 +212,30 @@ public class Sheep extends Animal implements Shearable {
+         ItemStack itemStack = player.getItemInHand(hand);
+         if (itemStack.is(Items.SHEARS)) {
+             if (this.level() instanceof ServerLevel level && this.readyForShearing()) {
+-                // Paper start - call PlayerShearEntityEvent
+-                java.util.List<ItemStack> drops = this.generateDefaultDrops(level, itemStack);
+-                org.bukkit.event.player.PlayerShearEntityEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.handlePlayerShearEntityEvent(player, this, itemStack, hand, drops);
+-                if (event.isCancelled()) {
+-                    return InteractionResult.PASS;
++                final var rzmcCadence = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
++                    && player instanceof net.minecraft.server.level.ServerPlayer serverPlayer ? serverPlayer.gameMode.rzmcShearCadence() : null;
++                if (rzmcCadence != null && !rzmcCadence.begin(level.getServer().getTickCount(), 4)) {
++                    player.containerMenu.forceHeldSlot(hand);
++                    return InteractionResult.FAIL;
++                }
++                boolean rzmcAccepted = false;
++                try {
++                    // Paper start - call PlayerShearEntityEvent
++                    java.util.List<ItemStack> drops = this.generateDefaultDrops(level, itemStack);
++                    org.bukkit.event.player.PlayerShearEntityEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.handlePlayerShearEntityEvent(player, this, itemStack, hand, drops);
++                    if (event.isCancelled()) {
++                        return InteractionResult.PASS;
++                    }
++                    drops = org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getDrops());
++                    this.shear(level, SoundSource.PLAYERS, itemStack, drops);
++                    // Paper end - call PlayerShearEntityEvent
++                    this.gameEvent(GameEvent.SHEAR, player);
++                    itemStack.hurtAndBreak(1, player, hand.asEquipmentSlot());
++                    rzmcAccepted = true;
++                    return InteractionResult.SUCCESS_SERVER;
++                } finally {
++                    if (rzmcCadence != null) rzmcCadence.complete(rzmcAccepted);
+                 }
+-                drops = org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getDrops());
+-                this.shear(level, SoundSource.PLAYERS, itemStack, drops);
+-                // Paper end - call PlayerShearEntityEvent
+-                this.gameEvent(GameEvent.SHEAR, player);
+-                itemStack.hurtAndBreak(1, player, hand.asEquipmentSlot());
+-                return InteractionResult.SUCCESS_SERVER;
+             } else {
+                 return InteractionResult.CONSUME;
+             }
