@@ -1,0 +1,248 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:28:41 +0500
+Subject: [PATCH] RZMC v0.65: Optimize decoration and long jump selection
+
+Port from the previous RZMC source tree; original patches: 0310-RZMC-051-audit-035.patch, 0311-RZMC-051-audit-W3Hive.patch, 0315-RZMC-051-audit-034.patch, 0318-RZMC-051-audit-jump.patch
+
+diff --git a/net/minecraft/world/attribute/EnvironmentAttributeSystem.java b/net/minecraft/world/attribute/EnvironmentAttributeSystem.java
+index b4a0762..fe5b500 100644
+--- a/net/minecraft/world/attribute/EnvironmentAttributeSystem.java
++++ b/net/minecraft/world/attribute/EnvironmentAttributeSystem.java
+@@ -41,19 +41,51 @@ public class EnvironmentAttributeSystem implements EnvironmentAttributeReader {
+     private <Value> EnvironmentAttributeSystem.ValueSampler<Value> bakeLayerSampler(
+         final EnvironmentAttribute<Value> attribute, final List<? extends EnvironmentAttributeLayer<?>> untypedLayers
+     ) {
++        // Snapshot before any callbacks. A callback may add another layer to its builder.
++        int size = untypedLayers.size();
++        if (size == 1 || size == 2) {
++            EnvironmentAttributeLayer<Value> layer = (EnvironmentAttributeLayer<Value>)untypedLayers.getFirst();
++            Value baseValue = attribute.defaultValue();
++            if (size == 2) {
++                EnvironmentAttributeLayer<Value> second = (EnvironmentAttributeLayer<Value>)untypedLayers.getLast();
++                if (!(layer instanceof EnvironmentAttributeLayer.Constant<Value> firstConstant)) {
++                    return new EnvironmentAttributeSystem.ValueSampler<>(
++                        attribute, baseValue, List.of(layer, second),
++                        layer instanceof EnvironmentAttributeLayer.Positional || second instanceof EnvironmentAttributeLayer.Positional
++                    );
++                }
++                baseValue = firstConstant.applyConstant(baseValue);
++                layer = second;
++            }
++            if (layer instanceof EnvironmentAttributeLayer.Constant<Value> constant) {
++                return new EnvironmentAttributeSystem.ValueSampler<>(attribute, constant.applyConstant(baseValue), List.of(), false);
++            }
++            return new EnvironmentAttributeSystem.ValueSampler<>(
++                attribute, baseValue, List.of(layer), layer instanceof EnvironmentAttributeLayer.Positional
++            );
++        }
++
+         List<EnvironmentAttributeLayer<Value>> layers = new ArrayList<>((Collection<? extends EnvironmentAttributeLayer<Value>>)untypedLayers);
+         Value constantBaseValue = attribute.defaultValue();
++        int first = 0;
++        while (first < layers.size() && layers.get(first) instanceof EnvironmentAttributeLayer.Constant<Value> constant) {
++            constantBaseValue = constant.applyConstant(constantBaseValue);
++            first++;
++        }
++        if (first == layers.size()) {
++            return new EnvironmentAttributeSystem.ValueSampler<>(attribute, constantBaseValue, List.of(), false);
++        }
+ 
+-        while (!layers.isEmpty()) {
+-            if (!(layers.getFirst() instanceof EnvironmentAttributeLayer.Constant<Value> constantLayer)) {
++        boolean isAffectedByPosition = false;
++        for (int i = first; i < layers.size(); i++) {
++            if (layers.get(i) instanceof EnvironmentAttributeLayer.Positional) {
++                isAffectedByPosition = true;
+                 break;
+             }
+-
+-            constantBaseValue = constantLayer.applyConstant(constantBaseValue);
+-            layers.removeFirst();
+         }
+-
+-        boolean isAffectedByPosition = layers.stream().anyMatch(layer -> layer instanceof EnvironmentAttributeLayer.Positional);
++        if (first > 0) {
++            layers.subList(0, first).clear();
++        }
+         return new EnvironmentAttributeSystem.ValueSampler<>(attribute, constantBaseValue, List.copyOf(layers), isAffectedByPosition);
+     }
+ 
+diff --git a/net/minecraft/world/entity/ai/behavior/LongJumpToRandomPos.java b/net/minecraft/world/entity/ai/behavior/LongJumpToRandomPos.java
+index fe74037..3d6f7ba 100644
+--- a/net/minecraft/world/entity/ai/behavior/LongJumpToRandomPos.java
++++ b/net/minecraft/world/entity/ai/behavior/LongJumpToRandomPos.java
+@@ -38,6 +38,7 @@ public class LongJumpToRandomPos<E extends Mob> extends Behavior<E> {
+     protected final int maxLongJumpWidth;
+     protected final float maxJumpVelocityMultiplier;
+     protected List<LongJumpToRandomPos.PossibleJump> jumpCandidates = Lists.newArrayList();
++    private int remainingJumpWeight = -1;
+     protected Optional<Vec3> initialPosition = Optional.empty();
+     protected @Nullable Vec3 chosenJump;
+     protected int findJumpTries;
+@@ -140,6 +141,7 @@ public class LongJumpToRandomPos<E extends Mob> extends Behavior<E> {
+             .filter(pos -> !pos.equals(mobPos))
+             .map(pos -> new LongJumpToRandomPos.PossibleJump(pos.immutable(), Mth.ceil(mobPos.distSqr(pos))))
+             .collect(Collectors.toCollection(Lists::newArrayList));
++        this.remainingJumpWeight = -1;
+     }
+ 
+     @Override
+@@ -185,6 +187,31 @@ public class LongJumpToRandomPos<E extends Mob> extends Behavior<E> {
+     }
+ 
+     protected Optional<LongJumpToRandomPos.PossibleJump> getJumpCandidate(final ServerLevel level) {
++        // Only the two built-in behaviors own a list of unique positions with fixed positive weights.
++        // Custom behaviors can edit the protected list between draws and still use the original path.
++        if (this.getClass() == LongJumpToRandomPos.class || this.getClass() == LongJumpToPreferredBlock.class) {
++            net.minecraft.util.RandomSource random = level.getRandom();
++            List<PossibleJump> candidates = this.jumpCandidates;
++            int total = this.remainingJumpWeight;
++            if (total < 0) {
++                total = WeightedRandom.getTotalWeight(candidates, PossibleJump::weight);
++            }
++            if (total == 0) {
++                return Optional.empty();
++            }
++            int selected = random.nextInt(total);
++            for (int i = 0, count = candidates.size(); i < count; i++) {
++                PossibleJump jump = candidates.get(i);
++                selected -= jump.weight();
++                if (selected < 0) {
++                    candidates.remove(i);
++                    this.remainingJumpWeight = total - jump.weight();
++                    return Optional.of(jump);
++                }
++            }
++            return Optional.empty();
++        }
++
+         Optional<LongJumpToRandomPos.PossibleJump> randomItem = WeightedRandom.getRandomItem(
+             level.getRandom(), this.jumpCandidates, LongJumpToRandomPos.PossibleJump::weight
+         );
+diff --git a/net/minecraft/world/level/levelgen/feature/treedecorators/BeehiveDecorator.java b/net/minecraft/world/level/levelgen/feature/treedecorators/BeehiveDecorator.java
+index 9f65de3..711e2c4 100644
+--- a/net/minecraft/world/level/levelgen/feature/treedecorators/BeehiveDecorator.java
++++ b/net/minecraft/world/level/levelgen/feature/treedecorators/BeehiveDecorator.java
+@@ -2,10 +2,8 @@ package net.minecraft.world.level.levelgen.feature.treedecorators;
+ 
+ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.MapCodec;
++import java.util.ArrayList;
+ import java.util.List;
+-import java.util.Optional;
+-import java.util.stream.Collectors;
+-import java.util.stream.Stream;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Direction;
+ import net.minecraft.util.RandomSource;
+@@ -40,30 +38,42 @@ public class BeehiveDecorator extends TreeDecorator {
+         if (!logs.isEmpty()) {
+             RandomSource random = context.random();
+             if (!(random.nextFloat() >= this.probability)) {
+-                int hiveY = !leaves.isEmpty()
+-                    ? Math.max(leaves.getFirst().getY() - 1, logs.getFirst().getY() + 1)
+-                    : Math.min(logs.getFirst().getY() + 1 + random.nextInt(3), logs.getLast().getY());
+-                List<BlockPos> hivePlacements = logs.stream()
+-                    .filter(pos -> pos.getY() == hiveY)
+-                    .flatMap(pos -> Stream.of(SPAWN_DIRECTIONS).map(pos::relative))
+-                    .collect(Collectors.toList());
+-                if (!hivePlacements.isEmpty()) {
+-                    Util.shuffle(hivePlacements, random);
+-                    Optional<BlockPos> hivePos = hivePlacements.stream()
+-                        .filter(pos -> context.isAir(pos) && context.isAir(pos.relative(WORLDGEN_FACING)))
+-                        .findFirst();
+-                    if (!hivePos.isEmpty()) {
+-                        context.setBlock(hivePos.get(), Blocks.BEE_NEST.defaultBlockState().setValue(BeehiveBlock.FACING, WORLDGEN_FACING));
+-                        context.level().getBlockEntity(hivePos.get(), BlockEntityTypes.BEEHIVE).ifPresent(beehive -> {
+-                            int numBees = 2 + random.nextInt(2);
++                placeNest(context, logs, leaves, random);
++            }
++        }
++    }
+ 
+-                            for (int count = 0; count < numBees; count++) {
+-                                beehive.storeBee(BeehiveBlockEntity.Occupant.create(random.nextInt(599)));
+-                            }
+-                        });
+-                    }
++    private static void placeNest(
++        final TreeDecorator.Context context, final List<BlockPos> logs, final List<BlockPos> leaves, final RandomSource random
++    ) {
++        int hiveY = !leaves.isEmpty()
++            ? Math.max(leaves.getFirst().getY() - 1, logs.getFirst().getY() + 1)
++            : Math.min(logs.getFirst().getY() + 1 + random.nextInt(3), logs.getLast().getY());
++        List<BlockPos> hivePlacements = new ArrayList<>();
++        for (int index = 0, count = logs.size(); index < count; index++) {
++            BlockPos log = logs.get(index);
++            if (log.getY() == hiveY) {
++                for (Direction direction : SPAWN_DIRECTIONS) {
++                    hivePlacements.add(log.relative(direction));
+                 }
+             }
+         }
++        if (!hivePlacements.isEmpty()) {
++            Util.shuffle(hivePlacements, random);
++            for (BlockPos hivePos : hivePlacements) {
++                if (!context.isAir(hivePos) || !context.isAir(hivePos.relative(WORLDGEN_FACING))) {
++                    continue;
++                }
++                context.setBlock(hivePos, Blocks.BEE_NEST.defaultBlockState().setValue(BeehiveBlock.FACING, WORLDGEN_FACING));
++                context.level().getBlockEntity(hivePos, BlockEntityTypes.BEEHIVE).ifPresent(beehive -> {
++                    int numBees = 2 + random.nextInt(2);
++
++                    for (int count = 0; count < numBees; count++) {
++                        beehive.storeBee(BeehiveBlockEntity.Occupant.create(random.nextInt(599)));
++                    }
++                });
++                break;
++            }
++        }
+     }
+ }
+diff --git a/net/minecraft/world/level/levelgen/feature/treedecorators/CocoaDecorator.java b/net/minecraft/world/level/levelgen/feature/treedecorators/CocoaDecorator.java
+index 4fafa92..b80d400 100644
+--- a/net/minecraft/world/level/levelgen/feature/treedecorators/CocoaDecorator.java
++++ b/net/minecraft/world/level/levelgen/feature/treedecorators/CocoaDecorator.java
+@@ -29,24 +29,25 @@ public class CocoaDecorator extends TreeDecorator {
+             List<BlockPos> logs = context.logs();
+             if (!logs.isEmpty()) {
+                 int treeY = logs.getFirst().getY();
+-                logs.stream()
+-                    .filter(pos -> pos.getY() - treeY <= 2)
+-                    .forEach(
+-                        pos -> {
+-                            for (Direction direction : Direction.Plane.HORIZONTAL) {
+-                                if (random.nextFloat() <= 0.25F) {
+-                                    Direction opposite = direction.getOpposite();
+-                                    BlockPos cocoaPos = pos.offset(opposite.getStepX(), 0, opposite.getStepZ());
+-                                    if (context.isAir(cocoaPos)) {
+-                                        context.setBlock(
+-                                            cocoaPos,
+-                                            Blocks.COCOA.defaultBlockState().setValue(CocoaBlock.AGE, random.nextInt(3)).setValue(CocoaBlock.FACING, direction)
+-                                        );
+-                                    }
+-                                }
++                // Other decorators can reorder the exposed list. Keep scanning after high logs.
++                for (int index = 0, count = logs.size(); index < count; index++) {
++                    BlockPos pos = logs.get(index);
++                    if (pos.getY() - treeY > 2) {
++                        continue;
++                    }
++                    for (Direction direction : Direction.Plane.HORIZONTAL) {
++                        if (random.nextFloat() <= 0.25F) {
++                            Direction opposite = direction.getOpposite();
++                            BlockPos cocoaPos = pos.offset(opposite.getStepX(), 0, opposite.getStepZ());
++                            if (context.isAir(cocoaPos)) {
++                                context.setBlock(
++                                    cocoaPos,
++                                    Blocks.COCOA.defaultBlockState().setValue(CocoaBlock.AGE, random.nextInt(3)).setValue(CocoaBlock.FACING, direction)
++                                );
+                             }
+                         }
+-                    );
++                    }
++                }
+             }
+         }
+     }
