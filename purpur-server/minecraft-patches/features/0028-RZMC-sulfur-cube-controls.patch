@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:49:14 +0500
+Subject: [PATCH] RZMC v0.07: Fix rideable sulfur cube controls
+
+Backport reference: https://github.com/PurpurMC/Purpur/pull/1853 (sulfur cube only)
+
+diff --git a/net/minecraft/world/entity/monster/cubemob/SulfurCube.java b/net/minecraft/world/entity/monster/cubemob/SulfurCube.java
+index e34de44..5c43c06 100644
+--- a/net/minecraft/world/entity/monster/cubemob/SulfurCube.java
++++ b/net/minecraft/world/entity/monster/cubemob/SulfurCube.java
+@@ -1072,14 +1072,14 @@ public class SulfurCube extends AbstractCubeMob implements Bucketable, Shearable
+         return !this.hasBodyItem();
+     }
+ 
+-    private class SulfurCubeLookControl extends LookControl {
++    private class SulfurCubeLookControl extends org.purpurmc.purpur.controller.LookControllerWASD { // Purpur - Ridables
+         private SulfurCubeLookControl() {
+             super(SulfurCube.this);
+         }
+ 
+         @Override
+         public void tick() {
+-            if (!SulfurCube.this.hasBodyItem()) {
++            if (!SulfurCube.this.hasBodyItem() || (SulfurCube.this.getRider() != null && SulfurCube.this.isControllable() && SulfurCube.this.level().purpurConfig.sulfurCubeMoveWhenBlockSwallowed)) {
+                 super.tick();
+             } else {
+                 float closeAngle = Mth.wrapDegrees90(SulfurCube.this.getYRot());
+@@ -1096,7 +1096,7 @@ public class SulfurCube extends AbstractCubeMob implements Bucketable, Shearable
+ 
+         @Override
+         public void tick() {
+-            if (!this.mob.hasBodyItem()) {
++            if (!this.mob.hasBodyItem() || (this.mob.getRider() != null && this.mob.isControllable() && this.mob.level().purpurConfig.sulfurCubeMoveWhenBlockSwallowed)) {
+                 super.tick();
+             }
+         }
