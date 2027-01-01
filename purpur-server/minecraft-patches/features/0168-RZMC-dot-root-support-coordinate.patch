@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 04:59:28 +0500
+Subject: [PATCH] RZMC v1.37: Correct natural root support position
+
+---
+ .../world/level/levelgen/feature/RootSystemFeature.java         | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/net/minecraft/world/level/levelgen/feature/RootSystemFeature.java b/net/minecraft/world/level/levelgen/feature/RootSystemFeature.java
+index 8e77676..fed3296 100644
+--- a/net/minecraft/world/level/levelgen/feature/RootSystemFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/RootSystemFeature.java
+@@ -179,7 +179,7 @@ public record RootSystemFeature(
+             );
+             if (level.isEmptyBlock(workingPos)) {
+                 BlockState targetState = this.hangingRootStateProvider.value().getState(level, random, workingPos);
+-                if (targetState.canSurvive(level, workingPos) && level.getBlockState(workingPos.above()).isFaceSturdy(level, workingPos, Direction.DOWN)) {
++                if (targetState.canSurvive(level, workingPos) && level.getBlockState(workingPos.above()).isFaceSturdy(level, workingPos.above(), Direction.DOWN)) {
+                     level.setBlock(workingPos, targetState, Block.UPDATE_CLIENTS);
+                 }
+             }
