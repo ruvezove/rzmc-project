@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:57:57 +0500
+Subject: [PATCH] RZMC v0.23: Use timestamped session text logs
+
+
+diff --git a/src/main/resources/log4j2.xml b/src/main/resources/log4j2.xml
+index 7441a6678..cf772e451 100644
+--- a/src/main/resources/log4j2.xml
++++ b/src/main/resources/log4j2.xml
+@@ -23,7 +23,7 @@
+                 </LoggerNamePatternSelector>
+             </PatternLayout>
+         </TerminalConsole>
+-        <RollingRandomAccessFile name="File" fileName="logs/latest.log" filePattern="logs/%d{yyyy-MM-dd}-%i.log.gz">
++        <RandomAccessFile name="File" fileName="logs/${date:dd_MM_yyyy-HH_mm_ss}.txt" append="true">
+             <PatternLayout>
+                 <LoggerNamePatternSelector defaultPattern="[%d{HH:mm:ss}] [%t/%level]: [%logger] %stripAnsi{%msg}%n%xEx{full}">
+                     <!-- Log root, Minecraft, Mojang and Bukkit loggers without prefix -->
+@@ -32,12 +32,7 @@
+                                   pattern="[%d{HH:mm:ss}] [%t/%level]: %stripAnsi{%msg}%n%xEx{full}" />
+                 </LoggerNamePatternSelector>
+             </PatternLayout>
+-            <Policies>
+-                <TimeBasedTriggeringPolicy />
+-                <OnStartupTriggeringPolicy />
+-            </Policies>
+-            <DefaultRolloverStrategy max="1000"/>
+-        </RollingRandomAccessFile>
++        </RandomAccessFile>
+         <Async name="Async">
+             <AppenderRef ref="File"/>
+             <AppenderRef ref="TerminalConsole" level="info"/>
