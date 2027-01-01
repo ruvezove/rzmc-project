@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 03:31:16 +0500
+Subject: [PATCH] RZMC v1.17: Guard both halves of generated double plants
+
+
+diff --git a/net/minecraft/world/level/levelgen/feature/SimpleBlockFeature.java b/net/minecraft/world/level/levelgen/feature/SimpleBlockFeature.java
+index 8dd9ebc..fab3cae 100644
+--- a/net/minecraft/world/level/levelgen/feature/SimpleBlockFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/SimpleBlockFeature.java
+@@ -49,6 +49,9 @@ public record SimpleBlockFeature(Holder<BlockStateProvider> toPlace, boolean sch
+         }
+ 
+         if (stateToPlace.getBlock() instanceof DoublePlantBlock) {
++            if (level.isOutsideBuildHeight(origin) || level.isOutsideBuildHeight(origin.above())) {
++                return false;
++            }
+             BlockState aboveState = level.getBlockState(origin.above());
+             if (!aboveState.isAir() && (!Objects.equals(stateToPlace.getFluidState(), aboveState.getFluidState()) || !aboveState.canBeReplaced())) {
+                 return false;
