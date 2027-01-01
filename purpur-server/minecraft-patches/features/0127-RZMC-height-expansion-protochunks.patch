@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 19:42:47 +0500
+Subject: [PATCH] BugFix v0.98: Preserve native partial chunk generation state
+
+
+diff --git a/net/minecraft/server/level/RzmcHeightExpansion.java b/net/minecraft/server/level/RzmcHeightExpansion.java
+index 7b6b468..a700100 100644
+--- a/net/minecraft/server/level/RzmcHeightExpansion.java
++++ b/net/minecraft/server/level/RzmcHeightExpansion.java
+@@ -44,7 +44,7 @@ public final class RzmcHeightExpansion {
+     private static final Pattern REGION = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.mca");
+     private static final Set<String> CHUNK_KEYS = Set.of(
+         "DataVersion", "xPos", "yPos", "zPos", "LastUpdate", "InhabitedTime", "Status",
+-        "sections", "isLightOn", "block_entities", "block_ticks", "fluid_ticks",
++        "sections", "isLightOn", "block_entities", "entities", "block_ticks", "fluid_ticks",
+         "PostProcessing", "Heightmaps", "structures", "ChunkBukkitValues", SaveUtil.STARLIGHT_VERSION_TAG);
+     private static final Set<String> SECTION_KEYS = Set.of(
+         "Y", "block_states", "biomes", "BlockLight", "SkyLight",
+@@ -208,9 +208,9 @@ public final class RzmcHeightExpansion {
+         if (!CHUNK_KEYS.containsAll(tag.keySet()) || tag.getInt("DataVersion").orElse(-1) != version
+             || tag.getInt("xPos").orElseThrow() != pos.x() || tag.getInt("zPos").orElseThrow() != pos.z()
+             || tag.getInt("yPos").orElseThrow() != source.firstSection()
+-            || !tag.getString("Status").orElse("").equals("minecraft:full")
++            || tag.read("Status", net.minecraft.world.level.chunk.status.ChunkStatus.CODEC).isEmpty()
+             || (tag.contains("ChunkBukkitValues") && !tag.getCompound("ChunkBukkitValues").orElseThrow().isEmpty())) {
+-            throw new IOException("Partial chunk, retrogen, plugin data or unknown native fields");
++            throw new IOException("Unrecognized status, retrogen, plugin data or unknown native fields");
+         }
+         var list = tag.getList("sections").orElseThrow();
+         Set<Integer> content = new HashSet<>(), seen = new HashSet<>();
