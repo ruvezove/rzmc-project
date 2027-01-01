@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:24:31 +0500
+Subject: [PATCH] RZMC v0.51: Restore entity attachment, animation and saved
+ state handling
+
+Port from the previous RZMC source tree; original patches: 0130-RZMC-051-audit-015.patch, 0131-RZMC-051-audit-017a.patch, 0136-RZMC-051-audit-016c.patch, 0137-RZMC-051-audit-033b.patch
+
+diff --git a/net/minecraft/util/KeyframeTrackSampler.java b/net/minecraft/util/KeyframeTrackSampler.java
+index 52011a5..dec4c96 100644
+--- a/net/minecraft/util/KeyframeTrackSampler.java
++++ b/net/minecraft/util/KeyframeTrackSampler.java
+@@ -9,11 +9,22 @@ public class KeyframeTrackSampler<T> {
+     private final Optional<Integer> periodTicks;
+     private final LerpFunction<T> lerp;
+     private final List<KeyframeTrackSampler.Segment<T>> segments;
++    private final boolean searchByEnd;
+ 
+     KeyframeTrackSampler(final KeyframeTrack<T> track, final Optional<Integer> periodTicks, final LerpFunction<T> lerp) {
+         this.periodTicks = periodTicks;
+         this.lerp = lerp;
+         this.segments = bakeSegments(track, periodTicks);
++        this.searchByEnd = this.segments.size() >= 64 && hasOrderedEnds(this.segments);
++    }
++
++    private static <T> boolean hasOrderedEnds(final List<KeyframeTrackSampler.Segment<T>> segments) {
++        for (int i = 1; i < segments.size(); i++) {
++            if (segments.get(i - 1).toTicks > segments.get(i).toTicks) {
++                return false;
++            }
++        }
++        return true;
+     }
+ 
+     private static <T> List<KeyframeTrackSampler.Segment<T>> bakeSegments(final KeyframeTrack<T> track, final Optional<Integer> periodTicks) {
+@@ -68,7 +79,30 @@ public class KeyframeTrackSampler<T> {
+     }
+ 
+     private KeyframeTrackSampler.Segment<T> getSegmentAt(final long currentTicks) {
+-        for (KeyframeTrackSampler.Segment<T> segment : this.segments) {
++        KeyframeTrackSampler.Segment<T> first = this.segments.getFirst();
++        if (this.segments.size() == 1 || currentTicks < first.toTicks) {
++            return first;
++        }
++        if (this.searchByEnd) {
++            KeyframeTrackSampler.Segment<T> second = this.segments.get(1);
++            if (currentTicks < second.toTicks) {
++                return second;
++            }
++            int low = 2;
++            int high = this.segments.size() - 1;
++            while (low < high) {
++                int mid = (low + high) >>> 1;
++                if (currentTicks < this.segments.get(mid).toTicks) {
++                    high = mid;
++                } else {
++                    low = mid + 1;
++                }
++            }
++            return this.segments.get(low);
++        }
++
++        for (int i = 1; i < this.segments.size(); i++) {
++            KeyframeTrackSampler.Segment<T> segment = this.segments.get(i);
+             if (currentTicks < segment.toTicks) {
+                 return segment;
+             }
+diff --git a/net/minecraft/world/entity/EntityAttachments.java b/net/minecraft/world/entity/EntityAttachments.java
+index 8221fb9..501dc37 100644
+--- a/net/minecraft/world/entity/EntityAttachments.java
++++ b/net/minecraft/world/entity/EntityAttachments.java
+@@ -26,10 +26,14 @@ public class EntityAttachments {
+ 
+     public EntityAttachments scale(final float x, final float y, final float z) {
+         return new EntityAttachments(Util.makeEnumMap(EntityAttachment.class, attachment -> {
+-            List<Vec3> list = new ArrayList<>();
++            List<Vec3> points = this.attachments.get(attachment);
++            if (points.size() == 1 && points.getFirst().getClass() == Vec3.class) {
++                return List.of(points.getFirst().multiply(x, y, z));
++            }
++            List<Vec3> list = new ArrayList<>(points.size());
+ 
+-            for (Vec3 vec3 : this.attachments.get(attachment)) {
+-                list.add(vec3.multiply(x, y, z));
++            for (int i = 0; i < points.size(); i++) {
++                list.add(points.get(i).multiply(x, y, z));
+             }
+ 
+             return list;
+@@ -53,13 +57,17 @@ public class EntityAttachments {
+     public Vec3 getAverage(final EntityAttachment attachment) {
+         List<Vec3> points = this.attachments.get(attachment);
+         if (points != null && !points.isEmpty()) {
+-            Vec3 sum = Vec3.ZERO;
+-
++            double x = 0.0;
++            double y = 0.0;
++            double z = 0.0;
+             for (Vec3 point : points) {
+-                sum = sum.add(point);
++                x += point.x;
++                y += point.y;
++                z += point.z;
+             }
+ 
+-            return sum.scale(1.0F / points.size());
++            double scale = 1.0F / points.size();
++            return new Vec3(x * scale, y * scale, z * scale);
+         } else {
+             throw new IllegalStateException("No attachment points of type: PASSENGER");
+         }
+diff --git a/net/minecraft/world/entity/projectile/EyeOfEnder.java b/net/minecraft/world/entity/projectile/EyeOfEnder.java
+index cc7f946..bc3c72b 100644
+--- a/net/minecraft/world/entity/projectile/EyeOfEnder.java
++++ b/net/minecraft/world/entity/projectile/EyeOfEnder.java
+@@ -157,11 +157,18 @@ public class EyeOfEnder extends Entity implements ItemSupplier {
+     @Override
+     protected void addAdditionalSaveData(final ValueOutput output) {
+         output.store("Item", ItemStack.CODEC, this.getItem());
++        output.storeNullable("RZMC.EyeTarget", Vec3.CODEC, this.target);
++        output.putInt("RZMC.EyeLife", this.life);
++        output.putBoolean("RZMC.EyeSurvives", this.surviveAfterDeath);
+     }
+ 
+     @Override
+     protected void readAdditionalSaveData(final ValueInput input) {
+         this.setItem(input.read("Item", ItemStack.CODEC).orElse(this.getDefaultItem()));
++        // Restore the resolved target directly. Calling signalTo would reset the flight and draw again.
++        this.target = input.read("RZMC.EyeTarget", Vec3.CODEC).orElse(null);
++        this.life = input.getIntOr("RZMC.EyeLife", 0);
++        this.surviveAfterDeath = input.getBooleanOr("RZMC.EyeSurvives", false);
+     }
+ 
+     private ItemStack getDefaultItem() {
