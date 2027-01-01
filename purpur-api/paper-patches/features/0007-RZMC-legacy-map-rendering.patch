@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:23:16 +0500
+Subject: [PATCH] RZMC v0.49: Restore map image clipping and font spacing
+
+Port from the previous RZMC source tree; original patches: 0005-RZMC-051-audit-050.patch
+
+diff --git a/src/main/java/org/bukkit/map/MapFont.java b/src/main/java/org/bukkit/map/MapFont.java
+index 0f17a1750..cf750a20f 100644
+--- a/src/main/java/org/bukkit/map/MapFont.java
++++ b/src/main/java/org/bukkit/map/MapFont.java
+@@ -60,9 +60,17 @@ public class MapFont {
+             return 0;
+         }
+ 
+-        int result = 0;
++        int widestLine = 0;
++        int lineWidth = 0;
++        boolean hasGlyph = false;
+         for (int i = 0; i < text.length(); ++i) {
+             char ch = text.charAt(i);
++            if (ch == '\n') {
++                widestLine = Math.max(widestLine, lineWidth);
++                lineWidth = 0;
++                hasGlyph = false;
++                continue;
++            }
+             if (ch == ChatColor.COLOR_CHAR) {
+                 int j = text.indexOf(';', i);
+                 if (j >= 0) {
+@@ -71,11 +79,13 @@ public class MapFont {
+                 }
+                 throw new IllegalArgumentException("Text contains unterminated color string");
+             }
+-            result += chars.get(ch).getWidth();
++            if (hasGlyph) {
++                ++lineWidth;
++            }
++            lineWidth += chars.get(ch).getWidth();
++            hasGlyph = true;
+         }
+-        result += text.length() - 1; // Account for 1px spacing between characters
+-
+-        return result;
++        return Math.max(widestLine, lineWidth);
+     }
+ 
+     /**

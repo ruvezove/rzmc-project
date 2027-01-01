@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:23:16 +0500
+Subject: [PATCH] RZMC v0.49: Restore map image clipping and font spacing
+
+Port from the previous RZMC source tree; original patches: 0013-RZMC-051-audit-049.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/map/CraftMapCanvas.java b/src/main/java/org/bukkit/craftbukkit/map/CraftMapCanvas.java
+index c58ea6bf0..44e9758d7 100644
+--- a/src/main/java/org/bukkit/craftbukkit/map/CraftMapCanvas.java
++++ b/src/main/java/org/bukkit/craftbukkit/map/CraftMapCanvas.java
+@@ -121,8 +121,11 @@ public class CraftMapCanvas implements MapCanvas {
+         } else {
+             temp = new BufferedImage(effectiveWidth, effectiveHeight, BufferedImage.TYPE_INT_ARGB);
+             java.awt.Graphics2D graphics = temp.createGraphics();
+-            graphics.drawImage(image, 0, 0, null);
+-            graphics.dispose();
++            try {
++                graphics.drawImage(image, -sourceX, -sourceY, null);
++            } finally {
++                graphics.dispose();
++            }
+         }
+ 
+         byte[] bytes = MapPalette.imageToBytes(temp);
