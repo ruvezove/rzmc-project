@@ -20,7 +20,7 @@ import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraft.world.level.block.DaylightDetectorBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.NoteBlock;
-import net.minecraft.world.level.block.RedStoneWireBlock;
+import net.minecraft.world.level.block.RedstoneWireBlock;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.JukeboxBlock;
@@ -39,7 +39,7 @@ public final class NativeBlockUsePolicy {
         if (block instanceof FenceGateBlock) return 8;
         if (block instanceof NoteBlock) return item.is(ItemTags.NOTE_BLOCK_TOP_INSTRUMENTS) && face == Direction.UP ? 0 : 4;
         if (block instanceof DaylightDetectorBlock) return player.mayBuild() ? 4 : 0;
-        if (block instanceof RedStoneWireBlock) return player.mayBuild() && RedStoneWireBlock.rzmcCanChangeShape(state) ? 4 : 0;
+        if (block instanceof RedstoneWireBlock) return player.mayBuild() && RedstoneWireBlock.rzmcCanChangeShape(state) ? 4 : 0;
         if (block instanceof ComposterBlock) {
             int fill = state.getValue(ComposterBlock.LEVEL);
             return fill == ComposterBlock.READY || (fill < ComposterBlock.READY && item.has(DataComponents.COMPOSTABLE)) ? 2 : 0;
