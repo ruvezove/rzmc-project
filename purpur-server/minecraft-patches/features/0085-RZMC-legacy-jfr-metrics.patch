@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:30:29 +0500
+Subject: [PATCH] RZMC v0.69: Restore finite JFR and per-thread allocation
+ statistics
+
+Port from the previous RZMC source tree; original patches: 0403-RZMC-Astra-W143.patch, 0404-RZMC-Astra-W145.patch, 0405-RZMC-Astra-W143io.patch
+
+diff --git a/net/minecraft/util/profiling/jfr/parse/JfrStatsParser.java b/net/minecraft/util/profiling/jfr/parse/JfrStatsParser.java
+index a8734b0..3c0043d 100644
+--- a/net/minecraft/util/profiling/jfr/parse/JfrStatsParser.java
++++ b/net/minecraft/util/profiling/jfr/parse/JfrStatsParser.java
+@@ -46,7 +46,7 @@ public class JfrStatsParser {
+     private int garbageCollections;
+     private Duration gcTotalDuration = Duration.ZERO;
+     private final List<GcHeapStat> gcHeapStats = new ArrayList<>();
+-    private final List<ThreadAllocationStat> threadAllocationStats = new ArrayList<>();
++    private final Map<Long, List<ThreadAllocationStat>> threadAllocationStats = new HashMap<>();
+     private final List<FpsStat> fps = new ArrayList<>();
+     private final List<TickTimeStat> serverTickTimes = new ArrayList<>();
+     private @Nullable Duration worldCreationDuration = null;
+@@ -96,7 +96,7 @@ public class JfrStatsParser {
+             this.serverTickTimes,
+             this.cpuLoadStat,
+             GcHeapStat.summary(recordingDuration, this.gcHeapStats, this.gcTotalDuration, this.garbageCollections),
+-            ThreadAllocationStat.summary(this.threadAllocationStats),
++            ThreadAllocationStat.summaryByThread(this.threadAllocationStats.values()),
+             collectIoStats(recordingDuration, this.receivedPackets),
+             collectIoStats(recordingDuration, this.sentPackets),
+             collectIoStats(recordingDuration, this.writtenChunks),
+@@ -147,7 +147,9 @@ public class JfrStatsParser {
+                     this.incrementChunk(event, event.getInt("bytes"), this.writtenChunks);
+                     break;
+                 case "jdk.ThreadAllocationStatistics":
+-                    this.threadAllocationStats.add(ThreadAllocationStat.from(event));
++                    var sampledThread = event.getThread("thread");
++                    long sampledId = sampledThread == null ? -1L : sampledThread.getId();
++                    this.threadAllocationStats.computeIfAbsent(sampledId, ignored -> new ArrayList<>()).add(ThreadAllocationStat.from(event));
+                     break;
+                 case "jdk.GCHeapSummary":
+                     this.gcHeapStats.add(GcHeapStat.from(event));
+diff --git a/net/minecraft/util/profiling/jfr/serialize/JfrResultJsonSerializer.java b/net/minecraft/util/profiling/jfr/serialize/JfrResultJsonSerializer.java
+index 6b7e1ea..08bf1e6 100644
+--- a/net/minecraft/util/profiling/jfr/serialize/JfrResultJsonSerializer.java
++++ b/net/minecraft/util/profiling/jfr/serialize/JfrResultJsonSerializer.java
+@@ -263,6 +263,10 @@ public class JfrResultJsonSerializer {
+     }
+ 
+     private JsonElement cpu(final List<CpuLoadStat> cpuStats) {
++        if (cpuStats.isEmpty()) {
++            return JsonNull.INSTANCE;
++        }
++
+         JsonObject json = new JsonObject();
+         BiFunction<List<CpuLoadStat>, ToDoubleFunction<CpuLoadStat>, JsonObject> transformer = (cpuLoadStats, extractor) -> {
+             JsonObject jsonGroup = new JsonObject();
+diff --git a/net/minecraft/util/profiling/jfr/stats/FileIOStat.java b/net/minecraft/util/profiling/jfr/stats/FileIOStat.java
+index a6d71f3..184af98 100644
+--- a/net/minecraft/util/profiling/jfr/stats/FileIOStat.java
++++ b/net/minecraft/util/profiling/jfr/stats/FileIOStat.java
+@@ -10,11 +10,12 @@ import org.jspecify.annotations.Nullable;
+ public record FileIOStat(Duration duration, @Nullable String path, long bytes) {
+     public static FileIOStat.Summary summary(final Duration recordingDuration, final List<FileIOStat> ioStats) {
+         long totalBytes = ioStats.stream().mapToLong(it -> it.bytes).sum();
++        double seconds = recordingDuration.getSeconds() + recordingDuration.getNano() / 1.0E9;
+         return new FileIOStat.Summary(
+             totalBytes,
+-            (double)totalBytes / recordingDuration.getSeconds(),
++            seconds > 0.0 ? totalBytes / seconds : 0.0,
+             ioStats.size(),
+-            (double)ioStats.size() / recordingDuration.getSeconds(),
++            seconds > 0.0 ? ioStats.size() / seconds : 0.0,
+             ioStats.stream().map(FileIOStat::duration).reduce(Duration.ZERO, Duration::plus),
+             ioStats.stream()
+                 .filter(it -> it.path != null)
+diff --git a/net/minecraft/util/profiling/jfr/stats/GcHeapStat.java b/net/minecraft/util/profiling/jfr/stats/GcHeapStat.java
+index 81b13b4..a53d0a8 100644
+--- a/net/minecraft/util/profiling/jfr/stats/GcHeapStat.java
++++ b/net/minecraft/util/profiling/jfr/stats/GcHeapStat.java
+@@ -2,9 +2,9 @@ package net.minecraft.util.profiling.jfr.stats;
+ 
+ import java.time.Duration;
+ import java.time.Instant;
++import java.util.ArrayList;
++import java.util.Comparator;
+ import java.util.List;
+-import java.util.Map;
+-import java.util.stream.Collectors;
+ import jdk.jfr.consumer.RecordedEvent;
+ 
+ public record GcHeapStat(Instant timestamp, long heapUsed, GcHeapStat.Timing timing) {
+@@ -23,24 +23,37 @@ public record GcHeapStat(Instant timestamp, long heapUsed, GcHeapStat.Timing tim
+     }
+ 
+     private static double calculateAllocationRatePerSecond(final List<GcHeapStat> heapStats) {
+-        long totalAllocations = 0L;
+-        Map<GcHeapStat.Timing, List<GcHeapStat>> byTiming = heapStats.stream().collect(Collectors.groupingBy(it -> it.timing));
+-        List<GcHeapStat> beforeGcs = byTiming.get(GcHeapStat.Timing.BEFORE_GC);
+-        List<GcHeapStat> afterGcs = byTiming.get(GcHeapStat.Timing.AFTER_GC);
+-
+-        for (int i = 1; i < beforeGcs.size(); i++) {
+-            GcHeapStat beforeGC = beforeGcs.get(i);
+-            GcHeapStat previousGC = afterGcs.get(i - 1);
+-            totalAllocations += beforeGC.heapUsed - previousGC.heapUsed;
++        // Recordings can start or stop between the two heap events of a collection.
++        // Preserve the post-GC to post-GC time basis and count only completed intervals.
++        List<GcHeapStat> ordered = new ArrayList<>(heapStats);
++        ordered.sort(Comparator.comparing(GcHeapStat::timestamp));
++        GcHeapStat previousAfter = null;
++        GcHeapStat before = null;
++        long allocated = 0L;
++        double elapsed = 0.0;
++        for (GcHeapStat sample : ordered) {
++            if (sample.timing == Timing.BEFORE_GC) {
++                before = sample;
++                continue;
++            }
++            if (previousAfter != null && before != null && sample.timestamp.isAfter(previousAfter.timestamp)) {
++                allocated += before.heapUsed - previousAfter.heapUsed;
++                elapsed += seconds(Duration.between(previousAfter.timestamp, sample.timestamp));
++            }
++            previousAfter = sample;
++            before = null;
+         }
++        return elapsed > 0.0 ? allocated / elapsed : 0.0;
++    }
+ 
+-        Duration totalDuration = Duration.between(heapStats.get(1).timestamp, heapStats.get(heapStats.size() - 1).timestamp);
+-        return (double)totalAllocations / totalDuration.getSeconds();
++    private static double seconds(final Duration time) {
++        return time.getSeconds() + time.getNano() / 1.0E9;
+     }
+ 
+     public record Summary(Duration duration, Duration gcTotalDuration, int totalGCs, double allocationRateBytesPerSecond) {
+         public float gcOverHead() {
+-            return (float)this.gcTotalDuration.toMillis() / (float)this.duration.toMillis();
++            // Preserve the fraction consumed by the existing JFR JSON reader.
++            return this.duration.isPositive() ? (float)(seconds(this.gcTotalDuration) / seconds(this.duration)) : 0.0F;
+         }
+     }
+ 
+diff --git a/net/minecraft/util/profiling/jfr/stats/IoSummary.java b/net/minecraft/util/profiling/jfr/stats/IoSummary.java
+index 56fe622..c587ae4 100644
+--- a/net/minecraft/util/profiling/jfr/stats/IoSummary.java
++++ b/net/minecraft/util/profiling/jfr/stats/IoSummary.java
+@@ -8,10 +8,10 @@ import java.util.List;
+ public final class IoSummary<T> {
+     private final IoSummary.CountAndSize totalCountAndSize;
+     private final List<Pair<T, IoSummary.CountAndSize>> largestSizeContributors;
+-    private final Duration recordingDuration;
++    private final double recordingSeconds;
+ 
+     public IoSummary(final Duration recordingDuration, final List<Pair<T, IoSummary.CountAndSize>> packetStats) {
+-        this.recordingDuration = recordingDuration;
++        this.recordingSeconds = recordingDuration.getSeconds() + recordingDuration.getNano() / 1.0E9;
+         this.totalCountAndSize = packetStats.stream().map(Pair::getSecond).reduce(new IoSummary.CountAndSize(0L, 0L), IoSummary.CountAndSize::add);
+         this.largestSizeContributors = packetStats.stream()
+             .sorted(Comparator.comparing(Pair::getSecond, IoSummary.CountAndSize.SIZE_THEN_COUNT))
+@@ -20,11 +20,11 @@ public final class IoSummary<T> {
+     }
+ 
+     public double getCountsPerSecond() {
+-        return (double)this.totalCountAndSize.totalCount / this.recordingDuration.getSeconds();
++        return this.recordingSeconds > 0.0 ? this.totalCountAndSize.totalCount / this.recordingSeconds : 0.0;
+     }
+ 
+     public double getSizePerSecond() {
+-        return (double)this.totalCountAndSize.totalSize / this.recordingDuration.getSeconds();
++        return this.recordingSeconds > 0.0 ? this.totalCountAndSize.totalSize / this.recordingSeconds : 0.0;
+     }
+ 
+     public long getTotalCount() {
+diff --git a/net/minecraft/util/profiling/jfr/stats/ThreadAllocationStat.java b/net/minecraft/util/profiling/jfr/stats/ThreadAllocationStat.java
+index 7566dc6..c10fbd9 100644
+--- a/net/minecraft/util/profiling/jfr/stats/ThreadAllocationStat.java
++++ b/net/minecraft/util/profiling/jfr/stats/ThreadAllocationStat.java
+@@ -23,22 +23,33 @@ public record ThreadAllocationStat(Instant timestamp, String threadName, long to
+     }
+ 
+     public static ThreadAllocationStat.Summary summary(final List<ThreadAllocationStat> stats) {
+-        Map<String, Double> allocationsPerSecondByThread = new TreeMap<>();
+-        Map<String, List<ThreadAllocationStat>> byThread = stats.stream().collect(Collectors.groupingBy(it -> it.threadName));
+-        byThread.forEach((thread, threadStats) -> {
+-            if (threadStats.size() >= 2) {
+-                ThreadAllocationStat first = threadStats.getFirst();
+-                ThreadAllocationStat last = threadStats.getLast();
+-                long duration = Duration.between(first.timestamp, last.timestamp).getSeconds();
+-                if (duration <= 0L) {
+-                    LOGGER.warn("Thread allocation stat timestamps are not in chronological order for thread {}, skipping it", thread);
+-                } else {
+-                    long diff = last.totalBytes - first.totalBytes;
+-                    allocationsPerSecondByThread.put(thread, (double)diff / duration);
++        return summaryByThread(stats.stream().collect(Collectors.groupingBy(ThreadAllocationStat::threadName)).values());
++    }
++
++    public static ThreadAllocationStat.Summary summaryByThread(final Iterable<List<ThreadAllocationStat>> threads) {
++        Map<String, Double> rates = new TreeMap<>();
++        for (List<ThreadAllocationStat> series : threads) {
++            if (series.size() < 2) {
++                continue;
++            }
++            ThreadAllocationStat first = series.getFirst();
++            ThreadAllocationStat last = first;
++            for (ThreadAllocationStat sample : series) {
++                if (sample.timestamp.isBefore(first.timestamp)) {
++                    first = sample;
+                 }
++                if (sample.timestamp.isAfter(last.timestamp)) {
++                    last = sample;
++                }
++            }
++            Duration interval = Duration.between(first.timestamp, last.timestamp);
++            if (interval.isPositive() && last.totalBytes >= first.totalBytes) {
++                // Derive rates from individual cumulative counters before combining display names.
++                double seconds = interval.getSeconds() + interval.getNano() / 1.0E9;
++                rates.merge(first.threadName, (last.totalBytes - first.totalBytes) / seconds, Double::sum);
+             }
+-        });
+-        return new ThreadAllocationStat.Summary(allocationsPerSecondByThread);
++        }
++        return new ThreadAllocationStat.Summary(rates);
+     }
+ 
+     public record Summary(Map<String, Double> allocationsPerSecondByThread) {
