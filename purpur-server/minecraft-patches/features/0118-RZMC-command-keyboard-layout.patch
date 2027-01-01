@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 19:04:22 +0500
+Subject: [PATCH] RZMC v0.95: Correct mistyped command keyboard layout
+
+
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index e451192..308c735 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -592,7 +592,9 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+         while ((input = this.serverCommandQueue.poll()) != null) {
+             // Paper end - Perf: use proper queue
+             // CraftBukkit start - ServerCommand for preprocessing
+-            org.bukkit.event.server.ServerCommandEvent event = new org.bukkit.event.server.ServerCommandEvent(this.console, input.msg);
++            String correctedCommand = org.purpurmc.purpur.command.CommandKeyboardLayout.correct(input.msg,
++                label -> this.getCommands().getDispatcher().getRoot().getChild(label) != null);
++            org.bukkit.event.server.ServerCommandEvent event = new org.bukkit.event.server.ServerCommandEvent(this.console, correctedCommand);
+             this.server.getPluginManager().callEvent(event);
+             if (event.isCancelled()) continue;
+             input = new ConsoleInput(event.getCommand(), input.source);
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 84d10fc..f3be5a1 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2573,6 +2573,8 @@ public class ServerGamePacketListenerImpl
+ 
+     // CraftBukkit start
+     private void performUnsignedChatCommand(String command) {
++        command = org.purpurmc.purpur.command.CommandKeyboardLayout.correct(command,
++            label -> this.server.getCommands().getDispatcher().getRoot().getChild(label) != null);
+         String prefixedCommand = "/" + command;
+         if (org.spigotmc.SpigotConfig.logCommands) { // Paper - Add missing SpigotConfig logCommands check
+             LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), prefixedCommand);
