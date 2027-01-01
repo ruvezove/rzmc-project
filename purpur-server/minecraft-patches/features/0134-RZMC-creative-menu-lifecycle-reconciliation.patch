@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 20:42:34 +0500
+Subject: [PATCH] RZMC: Reconcile container lifecycle and scope creative
+ inventory packets
+
+
+diff --git a/net/minecraft/network/protocol/game/ClientboundContainerSetContentPacket.java b/net/minecraft/network/protocol/game/ClientboundContainerSetContentPacket.java
+index cc30899..8479d0d 100644
+--- a/net/minecraft/network/protocol/game/ClientboundContainerSetContentPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundContainerSetContentPacket.java
+@@ -30,6 +30,11 @@ public record ClientboundContainerSetContentPacket(int containerId, int stateId,
+ 
+     @Override
+     public boolean packetTooLarge(net.minecraft.network.Connection manager) {
++        if (this.containerId != 0
++            && manager.getPacketListener() instanceof net.minecraft.server.network.ServerGamePacketListenerImpl listener) {
++            listener.rzmcHandleLargeMenuSnapshot(this);
++            return true;
++        }
+         for (int i = 0; i < this.items.size(); i++) {
+             manager.send(new ClientboundContainerSetSlotPacket(this.containerId, this.stateId, i, this.items.get(i)));
+         }
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 78efcb8..7f5f3c0 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -337,6 +337,12 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+         @Override
+         public void sendCarriedChange(final AbstractContainerMenu container, final ItemStack itemStack) {
++            // Cursor packets are not menu-scoped. Never publish a closed menu's cursor.
++            if (container != ServerPlayer.this.containerMenu) return;
++            if (ServerPlayer.this.hasInfiniteMaterials() && container != ServerPlayer.this.inventoryMenu) {
++                ServerPlayer.this.connection.rzmcQueueMenuResync(container);
++                return;
++            }
+             ServerPlayer.this.connection.send(new ClientboundSetCursorItemPacket(itemStack));
+         }
+ 
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 5fbd50c..ad720b0 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -386,6 +386,72 @@ public class ServerGamePacketListenerImpl
+         this.rzmcMenuResync.request(menu);
+     }
+ 
++    // Native inventory protocol compatibility: never send a creative client a
++    // standalone update belonging to a different menu.
++    @Override
++    public void send(final net.minecraft.network.protocol.Packet<?> packet,
++                     final io.netty.channel.@org.jspecify.annotations.Nullable ChannelFutureListener listener) {
++        if (packet instanceof net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket slot) {
++            if (!this.server.isSameThread()) {
++                this.server.execute(() -> {
++                    if (this.isAcceptingMessages()) this.send(packet, listener);
++                });
++                return;
++            }
++            var active = this.player.containerMenu;
++            var personal = this.player.inventoryMenu;
++            var decision = org.purpurmc.purpur.network.NativeMenuResync.slotUpdate(
++                this.player.hasInfiniteMaterials(), slot.getContainerId(), slot.getSlot(),
++                personal.containerId, personal.slots.size(), active.containerId, active.slots.size());
++            if (decision != org.purpurmc.purpur.network.NativeMenuResync.SlotUpdate.SEND) {
++                if (decision == org.purpurmc.purpur.network.NativeMenuResync.SlotUpdate.RECONCILE) {
++                    this.rzmcQueueMenuResync(active);
++                }
++                return;
++            }
++        }
++        super.send(packet, listener);
++    }
++
++    // Reconcile menu identity before applying any inventory action. Native close
++    // returns server-owned cursor items without trusting client-side predictions.
++    private boolean rzmcReconcileMenu(int reportedId) {
++        var personal = this.player.inventoryMenu;
++        var active = this.player.containerMenu;
++        var action = org.purpurmc.purpur.network.NativeMenuResync.menuAction(
++            reportedId, personal.containerId, active.containerId);
++        switch (action) {
++            case ACCEPT -> { return false; }
++            case CLOSE_EXTERNAL -> {
++                this.player.closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason.PLAYER);
++                this.player.containerMenu.sendAllDataToRemote();
++            }
++            case CLOSE_STALE_CLIENT -> {
++                this.send(new net.minecraft.network.protocol.game.ClientboundContainerClosePacket(reportedId));
++                this.rzmcQueueMenuResync(personal);
++            }
++            case RECONCILE -> this.rzmcQueueMenuResync(active);
++        }
++        return true;
++    }
++
++    // Oversized snapshots are normally split into slot packets on the network thread.
++    // Do not use that fallback for a large creative menu; close/reconcile instead.
++    public void rzmcHandleLargeMenuSnapshot(net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket packet) {
++        this.server.execute(() -> {
++            if (!this.isAcceptingMessages() || this.player.containerMenu.containerId != packet.containerId()) return;
++            if (this.player.hasInfiniteMaterials() && this.rzmcReconcileMenu(this.player.inventoryMenu.containerId)) return;
++            if (this.player.containerMenu.getStateId() != packet.stateId()) {
++                this.rzmcQueueMenuResync(this.player.containerMenu);
++                return;
++            }
++            for (int i = 0; i < packet.items().size(); i++) {
++                this.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
++                    packet.containerId(), packet.stateId(), i, packet.items().get(i)));
++            }
++        });
++    }
++
+     private void rzmcQueueHandResync() {
+         if (org.purpurmc.purpur.RzmcConfig.rzmcNativeGhostItem) {
+             this.rzmcQueueMenuResync(this.player.containerMenu);
+@@ -3247,6 +3313,10 @@ public class ServerGamePacketListenerImpl
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
+ 
+         if (this.player.isImmobile()) return; // CraftBukkit
++        if (packet.getContainerId() != this.player.containerMenu.containerId) {
++            this.rzmcQueueMenuResync(this.player.containerMenu);
++            return;
++        }
+         CraftEventFactory.handleInventoryCloseEvent(this.player, reason); // CraftBukkit // Paper
+         this.player.doCloseContainer();
+     }
+@@ -3255,6 +3325,7 @@ public class ServerGamePacketListenerImpl
+     public void handleContainerClick(final ServerboundContainerClickPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
+         if (this.player.isImmobile()) return; // CraftBukkit
++        if (this.rzmcReconcileMenu(packet.containerId())) return;
+         this.player.resetLastActionTime();
+         if (this.player.containerMenu.containerId == packet.containerId() && this.player.containerMenu.stillValid(this.player)) { // CraftBukkit
+             boolean cancelled = this.player.isSpectator(); // CraftBukkit - pre cancelled when in spectator
+@@ -3265,6 +3336,7 @@ public class ServerGamePacketListenerImpl
+             } else {
+                 int slotIndex = packet.slotNum();
+                 if (!this.player.containerMenu.isValidSlotIndex(slotIndex)) {
++                    this.rzmcQueueMenuResync(this.player.containerMenu);
+                     LOGGER.debug(
+                         "Player {} clicked invalid slot index: {}, available slots: {}",
+                         this.player.getPlainTextName(),
+@@ -3665,6 +3737,7 @@ public class ServerGamePacketListenerImpl
+     public void handleContainerButtonClick(final ServerboundContainerButtonClickPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
+         if (this.player.isImmobile()) return; // CraftBukkit
++        if (this.rzmcReconcileMenu(packet.containerId())) return;
+         this.player.resetLastActionTime();
+         if (this.player.containerMenu.containerId == packet.containerId() && !this.player.isSpectator()) {
+             if (!this.player.containerMenu.stillValid(this.player)) {
+@@ -3683,6 +3756,7 @@ public class ServerGamePacketListenerImpl
+     public void handleSetCreativeModeSlot(final ServerboundSetCreativeModeSlotPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
+         if (this.player.hasInfiniteMaterials()) {
++            if (this.rzmcReconcileMenu(this.player.inventoryMenu.containerId)) return;
+             boolean drop = packet.slotNum() < 0;
+             ItemStack itemStack = packet.itemStack();
+             if (!itemStack.isItemEnabled(this.player.level().enabledFeatures())) {
