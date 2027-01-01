@@ -2,6 +2,11 @@ package org.purpurmc.purpur;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,15 +34,43 @@ public final class RzmcConfig {
     public static Map<String, Integer> rzmcProjectileCooldownOverrides = Map.of();
 
     public static volatile boolean rzmcRemoveFloatingTerrain = false;
-    public static boolean rzmcWorldGenEnabled = true;
-    public static boolean rzmcChunkLoadingEnabled = true;
+    public static volatile boolean rzmcWorldGenEnabled = true;
+    public static volatile boolean rzmcChunkLoadingEnabled = true;
     public static boolean rzmcProtectDimensionHeight = false;
     public static boolean rzmcProtectUnopenedLoot = false;
     public static int rzmcWorldGenMaxChunks = 16384;
 
+    private static Path configPath;
+
     private RzmcConfig() {}
 
-    public static void init(File file, YamlConfiguration legacy) {
+    public static synchronized void setWorldGenSwitch(boolean generation, boolean enabled) throws IOException {
+        Path path = configPath;
+        if (path == null || !Files.isRegularFile(path) || Files.isSymbolicLink(path)) {
+            throw new IOException("RZMC configuration is unavailable");
+        }
+        YamlConfiguration next = new YamlConfiguration();
+        try {
+            next.load(path.toFile());
+        } catch (InvalidConfigurationException ex) {
+            throw new IOException("Cannot read RZMC configuration", ex);
+        }
+        next.set(generation ? "settings.worldgen.enabled" : "settings.worldgen.loading-enabled", enabled);
+        Path temporary = Files.createTempFile(path.getParent(), ".rzmc-worldgen-", ".tmp");
+        try {
+            next.save(temporary.toFile());
+            try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
+            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+        if (generation) rzmcWorldGenEnabled = enabled;
+        else rzmcChunkLoadingEnabled = enabled;
+    }
+
+    public static synchronized void init(File file, YamlConfiguration legacy) {
         YamlConfiguration next = new YamlConfiguration();
         try {
             if (file.exists()) next.load(file);
@@ -120,6 +153,7 @@ public final class RzmcConfig {
             rzmcProtectDimensionHeight = next.getBoolean("settings.world-height.protect-existing-profiles", false);
             rzmcProtectUnopenedLoot = next.getBoolean("settings.gameplay.protect-unopened-loot-containers", false);
             rzmcWorldGenMaxChunks = Math.clamp(next.getInt("settings.worldgen.max-candidate-chunks", 16384), 1, 65536);
+            configPath = file.toPath().toAbsolutePath().normalize();
         } catch (IOException | InvalidConfigurationException ex) {
             throw new IllegalStateException("Could not load or save RZMC configuration: " + file, ex);
         }

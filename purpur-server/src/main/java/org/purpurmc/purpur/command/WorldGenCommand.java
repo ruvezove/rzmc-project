@@ -136,7 +136,8 @@ public final class WorldGenCommand extends Command {
             if (action.equals("loading") && args.length == 2) {
                 String mode = args[1].toLowerCase(Locale.ROOT);
                 if (!List.of("on", "off", "toggle").contains(mode)) throw new IllegalArgumentException("/worldgen loading <on|off|toggle>");
-                RzmcConfig.rzmcChunkLoadingEnabled = mode.equals("on") || (mode.equals("toggle") && !RzmcConfig.rzmcChunkLoadingEnabled);
+                boolean enabled = mode.equals("on") || (mode.equals("toggle") && !RzmcConfig.rzmcChunkLoadingEnabled);
+                if (!saveSwitch(sender, false, enabled)) return true;
                 sender.sendMessage(RzmcConfig.rzmcChunkLoadingEnabled ? "Отправка чанков игрокам включена."
                     : "Отправка новых пакетов чанков игрокам отключена. Уже полученные чанки не удаляются.");
                 return true;
@@ -145,7 +146,7 @@ public final class WorldGenCommand extends Command {
                 String mode = args[1].toLowerCase(Locale.ROOT);
                 if (List.of("on", "off", "toggle").contains(mode)) {
                     boolean enabled = mode.equals("on") || (mode.equals("toggle") && !RzmcConfig.rzmcWorldGenEnabled);
-                    RzmcConfig.rzmcWorldGenEnabled = enabled;
+                    if (!saveSwitch(sender, true, enabled)) return true;
                     if (!enabled && job != null) job.running = false;
                     sender.sendMessage(enabled ? "Генерация новых чанков включена. Для предгенерации: /worldgen generate."
                         : "Генерация новых чанков игроками и предгенерация отключены. Уже начатая работа может завершиться.");
@@ -209,6 +210,17 @@ public final class WorldGenCommand extends Command {
             sender.sendMessage("Не удалось прочитать или сохранить задачу. Подробности в журнале; новая задача не запущена.");
         }
         return true;
+    }
+
+    private static boolean saveSwitch(CommandSender sender, boolean generation, boolean enabled) {
+        try {
+            RzmcConfig.setWorldGenSwitch(generation, enabled);
+            return true;
+        } catch (IOException ex) {
+            Bukkit.getLogger().log(Level.WARNING, "RZMC worldgen switch persistence failed", ex);
+            sender.sendMessage("Не удалось сохранить настройку в rzmc.yml. Состояние не изменено.");
+            return false;
+        }
     }
 
     private static Job active() {
