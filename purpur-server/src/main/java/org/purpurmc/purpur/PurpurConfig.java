@@ -73,7 +73,6 @@ public class PurpurConfig {
 
         commands = new HashMap<>();
         commands.put("purpur", new PurpurCommand("purpur"));
-        commands.put("worldgen", new org.purpurmc.purpur.command.WorldGenCommand());
 
         version = getInt("config-version", 50);
         set("config-version", 50);

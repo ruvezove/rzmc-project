@@ -28,26 +28,26 @@ final class WorldGenPlan {
     }
 
     static Bounds bounds(Anchor anchor, int width, int depth) {
-        if (width <= 0 || depth <= 0) throw new IllegalArgumentException("Dimensions must be positive block counts.");
+        if (width <= 0 || depth <= 0) throw new IllegalArgumentException("Размеры должны быть положительными числами блоков.");
         long minX = (long) anchor.x - width / 2, minZ = (long) anchor.z - depth / 2;
         long maxX = minX + width, maxZ = minZ + depth;
         if (minX < -29_999_984 || minZ < -29_999_984 || maxX > 29_999_984 || maxZ > 29_999_984) {
-            throw new IllegalArgumentException("Selection leaves the native world coordinate range.");
+            throw new IllegalArgumentException("Область выходит за допустимый диапазон координат.");
         }
         return new Bounds((int) minX, (int) minZ, (int) maxX, (int) maxZ);
     }
 
     static List<Target> create(List<Anchor> anchors, int width, int depth, Shape shape, Method method, int maxCandidates) {
-        if (anchors.isEmpty()) throw new IllegalArgumentException("Select a loaded world.");
+        if (anchors.isEmpty()) throw new IllegalArgumentException("Выберите загруженный мир.");
         if ((shape == Shape.SQUARE || shape == Shape.CIRCLE) && width != depth) {
-            throw new IllegalArgumentException("Use rectangle or ellipse for unequal dimensions.");
+            throw new IllegalArgumentException("Для разных размеров используйте rectangle или ellipse.");
         }
         List<Bounds> areas = new ArrayList<>(anchors.size());
         long count = 0;
         for (Anchor anchor : anchors) {
             Bounds area = bounds(anchor, width, depth);
             count += area.candidates();
-            if (count > maxCandidates) throw new IllegalArgumentException("Selection exceeds the configured candidate chunk limit: " + maxCandidates);
+            if (count > maxCandidates) throw new IllegalArgumentException("Превышен лимит выбранных чанков: " + maxCandidates);
             areas.add(area);
         }
         double[][] outline = switch (shape) {

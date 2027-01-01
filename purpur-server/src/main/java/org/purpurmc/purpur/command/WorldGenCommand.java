@@ -1,5 +1,12 @@
 package org.purpurmc.purpur.command;
 
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContext;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -41,13 +48,48 @@ public final class WorldGenCommand extends Command {
     private static boolean restored;
     private static CompletableFuture<Boolean> checkpointRemoval;
     private static boolean completeOnRemoval;
-    private static String lastOutcome = "No active job.";
+    private static String lastOutcome = "Нет активной задачи.";
 
     public WorldGenCommand() {
         super("worldgen");
         setPermission("bukkit.command.worldgen");
-        this.description = "Bounded native world pre-generation";
+        this.description = "Предварительная генерация чанков";
         this.usageMessage = "/worldgen <generate|select|pause|resume|stop|status>";
+    }
+
+    /** Typed native command tree: client sees literals and argument placeholders. */
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+        WorldGenCommand executor = new WorldGenCommand();
+        com.mojang.brigadier.Command<CommandSourceStack> run = context -> executor.executeNative(context);
+        var root = Commands.literal("worldgen")
+            .requires(source -> source.getBukkitSender() != null && source.getBukkitSender().hasPermission("bukkit.command.worldgen"))
+            .executes(run);
+        var generate = Commands.literal("generate").executes(run);
+        for (String action : List.of("on", "off", "toggle")) generate.then(Commands.literal(action).executes(run));
+        generate.then(Commands.argument("width", IntegerArgumentType.integer(1))
+            .then(Commands.argument("depth", IntegerArgumentType.integer(1)).executes(run)));
+        root.then(generate);
+        var select = Commands.literal("select").executes(run);
+        select.then(Commands.literal("shape").then(Commands.argument("shape", StringArgumentType.word())
+            .suggests((context, builder) -> SharedSuggestionProvider.suggest(Arrays.stream(WorldGenPlan.Shape.values()).map(WorldGenCommand::token), builder)).executes(run)));
+        select.then(Commands.literal("method").then(Commands.argument("method", StringArgumentType.word())
+            .suggests((context, builder) -> SharedSuggestionProvider.suggest(Arrays.stream(WorldGenPlan.Method.values()).map(WorldGenCommand::token), builder)).executes(run)));
+        select.then(Commands.literal("world").then(Commands.argument("world", StringArgumentType.word())
+            .suggests((context, builder) -> SharedSuggestionProvider.suggest(Bukkit.getWorlds().stream().map(World::getName), builder)).executes(run)));
+        select.then(Commands.literal("worlds").then(Commands.argument("worlds", StringArgumentType.greedyString())
+            .suggests((context, builder) -> SharedSuggestionProvider.suggest(Bukkit.getWorlds().stream().map(World::getName),
+                builder.createOffset(builder.getInput().lastIndexOf(' ') + 1))).executes(run)));
+        select.then(Commands.literal("center").then(Commands.argument("x", IntegerArgumentType.integer())
+            .then(Commands.argument("z", IntegerArgumentType.integer()).executes(run))));
+        select.then(Commands.literal("spawn").executes(run));
+        root.then(select);
+        for (String action : List.of("pause", "resume", "stop", "cancel", "status")) root.then(Commands.literal(action).executes(run));
+        dispatcher.register(root);
+    }
+
+    private int executeNative(CommandContext<CommandSourceStack> context) {
+        String[] words = context.getInput().substring(context.getRange().getStart()).strip().split("\\s+");
+        return this.execute(context.getSource().getBukkitSender(), words[0], Arrays.copyOfRange(words, 1, words.length)) ? 1 : 0;
     }
 
     private record Selection(List<WorldGenPlan.Anchor> anchors, int width, int depth, WorldGenPlan.Shape shape, WorldGenPlan.Method method) {}
@@ -64,7 +106,7 @@ public final class WorldGenCommand extends Command {
         Job(Selection selection) {
             for (WorldGenPlan.Anchor anchor : selection.anchors) validateBorder(anchor, selection.width, selection.depth);
             targets = WorldGenPlan.create(selection.anchors, selection.width, selection.depth, selection.shape, selection.method, RzmcConfig.rzmcWorldGenMaxChunks);
-            if (targets.isEmpty()) throw new IllegalArgumentException("Selection contains no chunks.");
+            if (targets.isEmpty()) throw new IllegalArgumentException("В выбранной области нет чанков.");
         }
     }
 
@@ -72,26 +114,37 @@ public final class WorldGenCommand extends Command {
     public boolean execute(CommandSender sender, String label, String[] args) {
         if (!testPermission(sender)) return true;
         if (!Bukkit.isPrimaryThread() || MinecraftServer.getServer().hasStopped()) {
-            sender.sendMessage("World generation commands must run on the server thread.");
+            sender.sendMessage("Команды предгенерации выполняются в основном потоке сервера.");
             return true;
         }
         try {
             String action = args.length == 0 ? "status" : args[0].toLowerCase(Locale.ROOT);
+            if (action.equals("generate") && args.length == 2) {
+                String mode = args[1].toLowerCase(Locale.ROOT);
+                if (List.of("on", "off", "toggle").contains(mode)) {
+                    boolean enabled = mode.equals("on") || (mode.equals("toggle") && !RzmcConfig.rzmcWorldGenEnabled);
+                    RzmcConfig.rzmcWorldGenEnabled = enabled;
+                    if (!enabled && job != null) job.running = false;
+                    sender.sendMessage(enabled ? "Предгенерация включена. Для запуска используйте /worldgen generate, для продолжения: /worldgen resume."
+                        : "Предгенерация отключена. Уже начатый чанк может завершиться; мир не удаляется.");
+                    return true;
+                }
+            }
             if (!RzmcConfig.rzmcWorldGenEnabled && (action.equals("generate") || action.equals("resume"))) {
-                sender.sendMessage("Native world generation is disabled in rzmc.yml.");
+                sender.sendMessage("Предгенерация отключена. Включите: /worldgen generate on.");
                 return true;
             }
             if (checkpointRemoval != null) {
-                sender.sendMessage("World generation checkpoint is being cleared; no new chunks will be dispatched.");
+                sender.sendMessage("Сохранённая задача удаляется. Новые чанки пока не генерируются.");
                 return true;
             }
             if (!restored && job == null && args.length == 1 && (action.equals("stop") || action.equals("cancel"))) {
                 scheduleRemoval(null, false);
-                sender.sendMessage("Stopping any saved job; no chunks will be erased.");
+                sender.sendMessage("Останавливаю сохранённую задачу. Чанки не удаляются.");
                 return true;
             }
             if (!restored && job == null && args.length == 1 && action.equals("pause")) {
-                sender.sendMessage("Any saved job is already paused until an explicit resume.");
+                sender.sendMessage("Сохранённая задача уже на паузе. Для продолжения: /worldgen resume.");
                 return true;
             }
             restore();
@@ -103,45 +156,47 @@ public final class WorldGenCommand extends Command {
                 case "generate" -> generate(sender, args);
                 case "pause" -> {
                     Job current = active();
-                    if (current.stopping) throw new IllegalArgumentException("Job is stopping.");
+                    if (current.stopping) throw new IllegalArgumentException("Задача останавливается.");
                     current.running = false;
-                    sender.sendMessage("Paused. Any already dispatched chunk may finish.");
+                    sender.sendMessage("Пауза. Уже начатый чанк может завершиться.");
                 }
                 case "resume" -> {
                     Job current = active();
-                    if (current.stopping || current.completed == current.targets.size()) throw new IllegalArgumentException("Job is finishing; use stop if needed.");
+                    if (current.stopping || current.completed == current.targets.size()) throw new IllegalArgumentException("Задача завершается; при необходимости используйте /worldgen stop.");
                     current.error = null;
                     current.running = true;
-                    sender.sendMessage("Resumed world generation.");
+                    sender.sendMessage("Предгенерация продолжена.");
                 }
                 case "stop", "cancel" -> {
                     Job current = active();
                     current.running = false;
                     current.stopping = true;
-                    sender.sendMessage(current.pending == null ? "Stopping job." : "Stopping after the current chunk request finishes.");
+                    sender.sendMessage(current.pending == null ? "Останавливаю задачу." : "Задача остановится после завершения текущего чанка.");
                     if (current.pending == null) scheduleRemoval(current, false);
                 }
                 case "status" -> status(sender);
                 default -> throw new IllegalArgumentException(usageMessage);
             }
+        } catch (NumberFormatException ex) {
+            sender.sendMessage("Укажите целое число в допустимом диапазоне.");
         } catch (IllegalArgumentException ex) {
             sender.sendMessage(ex.getMessage());
         } catch (IOException ex) {
             Bukkit.getLogger().log(Level.WARNING, "RZMC world generation checkpoint operation failed", ex);
-            sender.sendMessage("World generation checkpoint could not be read or written; see server log. No new job started.");
+            sender.sendMessage("Не удалось прочитать или сохранить задачу. Подробности в журнале; новая задача не запущена.");
         }
         return true;
     }
 
     private static Job active() {
-        if (job == null) throw new IllegalArgumentException("No active job.");
+        if (job == null) throw new IllegalArgumentException("Нет активной задачи.");
         return job;
     }
 
     private static List<World> selectedWorlds(CommandSender sender) {
         if (worlds.isEmpty()) {
             List<World> loaded = Bukkit.getWorlds();
-            if (loaded.isEmpty()) throw new IllegalArgumentException("No loaded worlds.");
+            if (loaded.isEmpty()) throw new IllegalArgumentException("Нет загруженных миров.");
             return List.of(sender instanceof Player player ? player.getWorld() : loaded.getFirst());
         }
         return worlds.stream().map(WorldGenCommand::loadedWorld).toList();
@@ -149,58 +204,58 @@ public final class WorldGenCommand extends Command {
 
     private static World loadedWorld(UUID id) {
         World world = Bukkit.getWorld(id);
-        if (world == null) throw new IllegalArgumentException("A selected world is not loaded: " + id);
+        if (world == null) throw new IllegalArgumentException("Выбранный мир не загружен: " + id);
         return world;
     }
 
     private static void select(CommandSender sender, String[] args) {
         if (args.length == 1) {
-            sender.sendMessage("Selection: " + token(shape) + " " + width + "x" + depth + ", " + token(method)
-                + ", worlds=" + selectedWorlds(sender).stream().map(World::getName).toList()
-                + ", center=" + (centerX == null ? "spawn" : centerX + "," + centerZ));
+            sender.sendMessage("Выбор: " + token(shape) + " " + width + "x" + depth + ", " + token(method)
+                + ", миры=" + selectedWorlds(sender).stream().map(World::getName).toList()
+                + ", центр=" + (centerX == null ? "спавн" : centerX + "," + centerZ));
             return;
         }
         switch (args[1].toLowerCase(Locale.ROOT)) {
             case "shape" -> {
-                if (args.length != 3) throw new IllegalArgumentException("Usage: /worldgen select shape <shape>");
+                if (args.length != 3) throw new IllegalArgumentException("Использование: /worldgen select shape <shape>");
                 shape = parse(WorldGenPlan.Shape.class, args[2]);
             }
             case "method" -> {
-                if (args.length != 3) throw new IllegalArgumentException("Usage: /worldgen select method <method>");
+                if (args.length != 3) throw new IllegalArgumentException("Использование: /worldgen select method <method>");
                 method = parse(WorldGenPlan.Method.class, args[2]);
             }
             case "world", "worlds" -> {
                 if (args.length < 3 || args.length > MAX_WORLDS + 2 || (args[1].equalsIgnoreCase("world") && args.length != 3)) {
-                    throw new IllegalArgumentException("Select between 1 and " + MAX_WORLDS + " loaded worlds.");
+                    throw new IllegalArgumentException("Выберите от 1 до " + MAX_WORLDS + " загруженных миров.");
                 }
                 List<UUID> ids = new ArrayList<>();
                 for (int i = 2; i < args.length; i++) {
                     World world = Bukkit.getWorld(args[i]);
-                    if (world == null) throw new IllegalArgumentException("Unknown or unloaded world: " + args[i]);
+                    if (world == null) throw new IllegalArgumentException("Неизвестный или незагруженный мир: " + args[i]);
                     if (!ids.contains(world.getUID())) ids.add(world.getUID());
                 }
                 worlds = List.copyOf(ids);
             }
             case "center" -> {
-                if (args.length != 4) throw new IllegalArgumentException("Usage: /worldgen select center <x> <z>");
+                if (args.length != 4) throw new IllegalArgumentException("Использование: /worldgen select center <x> <z>");
                 int x = Integer.parseInt(args[2]), z = Integer.parseInt(args[3]);
-                if (Math.abs((long) x) >= 29_999_984 || Math.abs((long) z) >= 29_999_984) throw new IllegalArgumentException("Center outside native coordinate range.");
+                if (Math.abs((long) x) >= 29_999_984 || Math.abs((long) z) >= 29_999_984) throw new IllegalArgumentException("Центр выходит за допустимый диапазон координат.");
                 centerX = x;
                 centerZ = z;
             }
             case "spawn" -> {
-                if (args.length != 2) throw new IllegalArgumentException("Usage: /worldgen select spawn");
+                if (args.length != 2) throw new IllegalArgumentException("Использование: /worldgen select spawn");
                 centerX = centerZ = null;
             }
-            default -> throw new IllegalArgumentException("Usage: /worldgen select [shape|method|world|worlds|center|spawn]");
+            default -> throw new IllegalArgumentException("Использование: /worldgen select [shape|method|world|worlds|center|spawn]");
         }
-        sender.sendMessage("Selection updated; any existing job is unchanged.");
+        sender.sendMessage("Выбор обновлён. Уже начатая задача не изменена.");
     }
 
     private static void generate(CommandSender sender, String[] args) throws IOException {
-        if (job != null) throw new IllegalArgumentException("An existing job must finish or be stopped first.");
+        if (job != null) throw new IllegalArgumentException("Сначала дождитесь завершения или остановите текущую задачу.");
         if (args.length != 1 && args.length != 3) {
-            throw new IllegalArgumentException("Usage: /worldgen generate [<width> <depth>]. Normal player chunk delivery is unchanged.");
+            throw new IllegalArgumentException("Использование: /worldgen generate [<width> <depth> | on | off | toggle].");
         }
         int w = args.length == 3 ? Integer.parseInt(args[1]) : width;
         int d = args.length == 3 ? Integer.parseInt(args[2]) : depth;
@@ -217,7 +272,7 @@ public final class WorldGenCommand extends Command {
         depth = d;
         next.running = true;
         job = next;
-        sender.sendMessage("Started native preparation of " + next.targets.size() + " chunks in " + anchors.size() + " world(s).");
+        sender.sendMessage("Начата предгенерация: " + next.targets.size() + " чанков, миров: " + anchors.size() + ".");
     }
 
     private static void validateBorder(WorldGenPlan.Anchor anchor, int width, int depth) {
@@ -227,7 +282,7 @@ public final class WorldGenCommand extends Command {
         double radius = border.getSize() / 2;
         if (area.minX() < center.getX() - radius || area.maxX() > center.getX() + radius
             || area.minZ() < center.getZ() - radius || area.maxZ() > center.getZ() + radius) {
-            throw new IllegalArgumentException("Selection leaves the world border.");
+            throw new IllegalArgumentException("Выбранная область выходит за границу мира.");
         }
     }
 
@@ -246,9 +301,9 @@ public final class WorldGenCommand extends Command {
             sender.sendMessage(lastOutcome);
             return;
         }
-        String state = current.stopping ? "stopping" : current.running ? "running" : "paused";
-        sender.sendMessage("World generation: " + state + ", prepared " + current.completed + "/" + current.targets.size()
-            + ", remaining " + (current.targets.size() - current.completed) + (current.pending == null ? "" : " (one in flight)")
+        String state = current.stopping ? "остановка" : current.running ? "выполняется" : "пауза";
+        sender.sendMessage("Предгенерация: " + state + ", готово " + current.completed + "/" + current.targets.size()
+            + ", осталось " + (current.targets.size() - current.completed) + (current.pending == null ? "" : " (один чанк в работе)")
             + (current.error == null ? "" : "; " + current.error));
         for (int start = 0; start < current.targets.size();) {
             UUID world = current.targets.get(start).world();
@@ -262,7 +317,7 @@ public final class WorldGenCommand extends Command {
     }
 
     public static boolean hasActiveTask() {
-        return checkpointRemoval != null || (job != null && (job.pending != null || (RzmcConfig.rzmcWorldGenEnabled && (job.running || job.stopping))));
+        return checkpointRemoval != null || (job != null && (job.pending != null || job.stopping || (RzmcConfig.rzmcWorldGenEnabled && job.running)));
     }
 
     public static void tick(BooleanSupplier haveTime) {
@@ -286,7 +341,7 @@ public final class WorldGenCommand extends Command {
                 current.completed++;
             } catch (RuntimeException ex) {
                 current.running = false;
-                current.error = "Native chunk request failed. Resume to retry the same chunk.";
+                current.error = "Не удалось подготовить чанк. Продолжите задачу, чтобы повторить запрос.";
                 Bukkit.getLogger().log(Level.WARNING, "RZMC world generation paused", ex);
             } finally {
                 current.pending = null;
@@ -300,11 +355,11 @@ public final class WorldGenCommand extends Command {
         WorldGenPlan.Target target = current.targets.get(current.completed);
         try {
             World world = loadedWorld(target.world());
-            if (!intersectsBorder(world, target)) throw new IllegalArgumentException("The world border changed.");
+            if (!intersectsBorder(world, target)) throw new IllegalArgumentException("Граница мира изменилась.");
             current.pending = world.getChunkAtAsync(target.x(), target.z(), true);
         } catch (RuntimeException ex) {
             current.running = false;
-            current.error = "Chunk preparation paused; check loaded world and world border, then resume.";
+            current.error = "Предгенерация приостановлена. Проверьте мир и границу, затем продолжите.";
             Bukkit.getLogger().log(Level.WARNING, "RZMC world generation paused", ex);
         }
     }
@@ -335,9 +390,9 @@ public final class WorldGenCommand extends Command {
         Job current = job;
         try {
             boolean removed = checkpointRemoval.join();
-            lastOutcome = current == null ? (removed ? "Stopped saved job. No chunks were erased." : "No active job.")
-                : (completeOnRemoval ? "Completed" : "Stopped") + " world generation: " + current.completed + "/" + current.targets.size()
-                    + " chunks prepared. Normal server saving remains responsible for persistence.";
+            lastOutcome = current == null ? (removed ? "Сохранённая задача остановлена. Чанки не удалены." : "Нет активной задачи.")
+                : (completeOnRemoval ? "Завершено" : "Остановлено") + "; предгенерация: " + current.completed + "/" + current.targets.size()
+                    + " чанков подготовлено. Сохранение выполняется штатным механизмом сервера.";
             job = null;
             restored = true;
             Bukkit.getLogger().info(lastOutcome);
@@ -349,7 +404,7 @@ public final class WorldGenCommand extends Command {
     }
 
     private static void removalFailed(Job current, RuntimeException ex) {
-        lastOutcome = "Checkpoint could not be cleared; retry stop.";
+        lastOutcome = "Не удалось удалить сохранённую задачу. Повторите /worldgen stop.";
         if (current != null) {
             current.running = current.stopping = false;
             current.cleanupFailed = true;
@@ -402,7 +457,7 @@ public final class WorldGenCommand extends Command {
                 Integer.parseInt(p.getProperty("depth", "0")), parse(WorldGenPlan.Shape.class, p.getProperty("shape", "")),
                 parse(WorldGenPlan.Method.class, p.getProperty("method", "")));
             Job recovered = new Job(selection);
-            recovered.error = "Recovered paused plan; resume rechecks existing chunks from the start using normal generation.";
+            recovered.error = "Сохранённая задача восстановлена на паузе. При продолжении уже готовые чанки будут проверены повторно.";
             job = recovered;
             restored = true;
         } catch (IllegalArgumentException ex) {
@@ -415,7 +470,7 @@ public final class WorldGenCommand extends Command {
         try {
             return Enum.valueOf(type, value.toUpperCase(Locale.ROOT).replace('-', '_'));
         } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("Expected one of: " + Arrays.stream(type.getEnumConstants()).map(WorldGenCommand::token).toList());
+            throw new IllegalArgumentException("Допустимые значения: " + Arrays.stream(type.getEnumConstants()).map(WorldGenCommand::token).toList());
         }
     }
 
@@ -424,6 +479,7 @@ public final class WorldGenCommand extends Command {
         if (!testPermissionSilent(sender) || args.length == 0) return List.of();
         List<String> candidates = List.of();
         if (args.length == 1) candidates = List.of("generate", "select", "pause", "resume", "stop", "cancel", "status");
+        else if (args[0].equalsIgnoreCase("generate") && args.length == 2) candidates = List.of("on", "off", "toggle");
         else if (args[0].equalsIgnoreCase("select")) {
             if (args.length == 2) candidates = List.of("shape", "method", "world", "worlds", "center", "spawn");
             else if (args.length == 3 && args[1].equalsIgnoreCase("shape")) candidates = Arrays.stream(WorldGenPlan.Shape.values()).map(WorldGenCommand::token).toList();
