@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:30:38 +0500
+Subject: [PATCH] RZMC v0.70: Restore map banner positions and repeated sign
+ edits
+
+Port from the previous RZMC source tree; original patches: 0406-RZMC-Astra-W021.patch
+
+diff --git a/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java b/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
+index cd0258a..afc9636 100644
+--- a/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
++++ b/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
+@@ -151,7 +151,7 @@ public class MapItemSavedData extends SavedData {
+ 
+         for (MapBanner banner : banners) {
+             this.bannerMarkers.put(banner.getId(), banner);
+-            this.addDecoration(banner.getDecoration(), null, banner.getId(), banner.pos().getX(), banner.pos().getZ(), 180.0, banner.name().orElse(null));
++            this.addDecoration(banner.getDecoration(), null, banner.getId(), banner.pos().getX() + 0.5, banner.pos().getZ() + 0.5, 180.0, banner.name().orElse(null));
+         }
+ 
+         for (MapFrame frame : frames) {

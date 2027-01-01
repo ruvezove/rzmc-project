@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:30:38 +0500
+Subject: [PATCH] RZMC v0.70: Restore map banner positions and repeated sign
+ edits
+
+Port from the previous RZMC source tree; original patches: 0401-RZMC-Astra-W147.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/sign/CraftSignSide.java b/src/main/java/org/bukkit/craftbukkit/block/sign/CraftSignSide.java
+index f41dc4d36..797c972a0 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/sign/CraftSignSide.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/sign/CraftSignSide.java
+@@ -101,7 +101,8 @@ public class CraftSignSide implements SignSide {
+                 }
+                 signTextMutable.setLine(i, io.papermc.paper.adventure.PaperAdventure.asVanilla(component));
+             }
+-            this.signText = signTextMutable.asImmutable();
++            // Keep the original text paired with originalLines when the same snapshot is applied again.
++            return signTextMutable.asImmutable();
+         }
+ 
+         return this.signText;
