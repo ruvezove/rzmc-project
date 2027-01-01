@@ -1,0 +1,228 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 18:02:31 +0500
+Subject: [PATCH] BugFix v0.88: Limit boat, bucket, candle, fertilizer use and
+ premature eating
+
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 52c8dfc..89899f6 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -2274,6 +2274,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+     @Override
+     public void completeUsingItem() {
++        if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
++            && this.useItem.has(DataComponents.FOOD) && this.useItemRemaining > 0) {
++            return;
++        }
+         if (!this.useItem.isEmpty() && this.isUsingItem()) {
+             this.connection.send(new ClientboundEntityEventPacket(this, EntityEvent.USE_ITEM_COMPLETE));
+             super.completeUsingItem();
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 4756a12..b16f6cb 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -49,6 +49,10 @@ public class ServerPlayerGameMode {
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcCrystalCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcShearCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcMilkCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcBoatCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcBucketCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcCandleCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcBoneMealCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private GameType gameModeForPlayer = GameType.DEFAULT_MODE;
+     private @Nullable GameType previousGameModeForPlayer;
+     private boolean isDestroyingBlock;
+@@ -493,19 +497,22 @@ public class ServerPlayerGameMode {
+         final ItemStack stackBeforeUse = itemStack.copy(); // Paper - Store stack before use for interact prediction check
+         // RZMC - preserve native item cooldowns and time-consuming item use.
+         final boolean rzmcInstant = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
++            && !net.minecraft.world.item.BucketItem.rzmcIsStandardFluidBucket(itemStack)
+             && !itemStack.has(net.minecraft.core.component.DataComponents.USE_COOLDOWN)
+             && itemStack.getUseDuration(player) <= 0;
+         final boolean rzmcEgg = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+             && itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem;
+-        final Integer rzmcOverride = rzmcInstant && !rzmcEgg
++        final boolean rzmcBoat = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
++            && itemStack.getItem() instanceof net.minecraft.world.item.BoatItem;
++        final Integer rzmcOverride = rzmcInstant && !rzmcEgg && !rzmcBoat
+             ? org.purpurmc.purpur.RzmcConfig.rzmcProjectileCooldownOverrides.get(
+                 net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(itemStack.getItem()).toString())
+             : null;
+-        final int rzmcDelay = rzmcEgg ? 4 : rzmcInstant
++        final int rzmcDelay = (rzmcEgg || rzmcBoat) ? 4 : rzmcInstant
+             ? (rzmcOverride == null ? org.purpurmc.purpur.RzmcConfig.rzmcInstantUseDelayTicks : rzmcOverride)
+             : 0;
+         final boolean rzmcReserved = rzmcDelay > 0;
+-        final var rzmcItemCadence = rzmcEgg ? this.rzmcSpawnEggCadence : this.rzmcInstantUseCadence;
++        final var rzmcItemCadence = rzmcEgg ? this.rzmcSpawnEggCadence : rzmcBoat ? this.rzmcBoatCadence : this.rzmcInstantUseCadence;
+         if (rzmcReserved && !rzmcItemCadence.begin(this.level.getServer().getTickCount(), rzmcDelay)) {
+             player.containerMenu.forceHeldSlot(hand);
+             return InteractionResult.FAIL;
+@@ -649,9 +656,14 @@ public class ServerPlayerGameMode {
+             boolean suppressUsingBlock = player.isSecondaryUseActive() && haveSomethingInOurHands;
+             ItemStack usedItemStack = itemStack.copy();
+             if (!suppressUsingBlock || (player.level().purpurConfig.composterBulkProcess && state.is(net.minecraft.world.level.block.Blocks.COMPOSTER))) { // Purpur - Sneak to bulk process composter
+-                final int rzmcBlockDelay = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+-                    ? org.purpurmc.purpur.network.NativeBlockUsePolicy.delay(state, level, pos, player.getItemInHand(hand), hand) : 0;
+-                final var rzmcBlockCadence = rzmcBlockDelay == 8 ? this.rzmcOpenBlockCadence : this.rzmcBlockInteractionCadence;
++                final boolean rzmcCandleOnCake = state.getBlock() instanceof net.minecraft.world.level.block.CakeBlock
++                    && state.getValue(net.minecraft.world.level.block.CakeBlock.BITES) == 0
++                    && player.getItemInHand(hand).is(net.minecraft.tags.ItemTags.CANDLES)
++                    && rzmcIsCandle(player.getItemInHand(hand));
++                final int rzmcBlockDelay = !org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse ? 0 : rzmcCandleOnCake ? 4
++                    : org.purpurmc.purpur.network.NativeBlockUsePolicy.delay(state, level, pos, player.getItemInHand(hand), hand);
++                final var rzmcBlockCadence = rzmcCandleOnCake ? this.rzmcCandleCadence
++                    : rzmcBlockDelay == 8 ? this.rzmcOpenBlockCadence : this.rzmcBlockInteractionCadence;
+                 final boolean rzmcBlockReserved = rzmcBlockDelay > 0;
+                 if (rzmcBlockReserved && !rzmcBlockCadence.begin(this.level.getServer().getTickCount(), rzmcBlockDelay)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+@@ -681,9 +693,12 @@ public class ServerPlayerGameMode {
+             if (!itemStack.isEmpty() && !this.interactResult) { // Spigot -  add !this.interactResult SPIGOT-764
+                 UseOnContext context = new UseOnContext(player, hand, hitResult);
+                 final boolean rzmcCrystal = itemStack.getItem() instanceof net.minecraft.world.item.EndCrystalItem;
++                final boolean rzmcCandle = rzmcIsCandle(itemStack);
++                final boolean rzmcBoneMeal = itemStack.getItem() instanceof net.minecraft.world.item.BoneMealItem;
+                 final boolean rzmcPlacementReserved = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+-                    && (rzmcCrystal || itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem);
+-                final var rzmcPlacementCadence = rzmcCrystal ? this.rzmcCrystalCadence : this.rzmcSpawnEggCadence;
++                    && (rzmcCrystal || rzmcCandle || rzmcBoneMeal || itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem);
++                final var rzmcPlacementCadence = rzmcCrystal ? this.rzmcCrystalCadence : rzmcCandle ? this.rzmcCandleCadence
++                    : rzmcBoneMeal ? this.rzmcBoneMealCadence : this.rzmcSpawnEggCadence;
+                 if (rzmcPlacementReserved && !rzmcPlacementCadence.begin(this.level.getServer().getTickCount(), 4)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+                 }
+@@ -724,6 +739,15 @@ public class ServerPlayerGameMode {
+         }
+     }
+ 
++    private static boolean rzmcIsCandle(ItemStack stack) {
++        return stack.getItem() instanceof net.minecraft.world.item.BlockItem item
++            && item.getBlock() instanceof net.minecraft.world.level.block.CandleBlock;
++    }
++
++    public org.purpurmc.purpur.network.NativeUseCadence rzmcBucketCadence() {
++        return this.rzmcBucketCadence;
++    }
++
+     public org.purpurmc.purpur.network.NativeUseCadence rzmcShearCadence() {
+         return this.rzmcShearCadence;
+     }
+diff --git a/net/minecraft/world/item/BucketItem.java b/net/minecraft/world/item/BucketItem.java
+index ced15bc..4550436 100644
+--- a/net/minecraft/world/item/BucketItem.java
++++ b/net/minecraft/world/item/BucketItem.java
+@@ -42,6 +42,10 @@ public class BucketItem extends Item implements DispensibleContainerItem {
+         this.content = content;
+     }
+ 
++    public static boolean rzmcIsStandardFluidBucket(ItemStack stack) {
++        return stack.is(Items.BUCKET) || stack.is(Items.WATER_BUCKET) || stack.is(Items.LAVA_BUCKET);
++    }
++
+     @Override
+     public InteractionResult use(final Level level, final Player player, final InteractionHand hand) {
+         ItemStack itemStack = player.getItemInHand(hand);
+@@ -58,47 +62,64 @@ public class BucketItem extends Item implements DispensibleContainerItem {
+         Direction direction = hitResult.getDirection();
+         BlockPos directionOffsetPos = pos.relative(direction);
+         if (level.mayInteract(player, pos) && player.mayUseItemAt(directionOffsetPos, direction, itemStack)) {
+-            BlockState clicked = level.getBlockState(pos);
+-            BlockPos placePos = clicked.getBlock() instanceof LiquidBlockContainer && this.content == Fluids.WATER ? pos : directionOffsetPos;
+-            if (this.emptyContents(player, level, placePos, hitResult, hitResult.getDirection(), pos, itemStack, hand)) { // CraftBukkit
+-                this.checkExtraContent(player, level, itemStack, placePos);
+-                if (player instanceof ServerPlayer serverPlayer && this.content != Fluids.EMPTY) {
+-                    CriteriaTriggers.PLACED_BLOCK.trigger(serverPlayer, placePos, itemStack);
+-                }
++            final var rzmcCadence = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
++                && rzmcIsStandardFluidBucket(itemStack) && player instanceof ServerPlayer serverPlayer
++                ? serverPlayer.gameMode.rzmcBucketCadence() : null;
++            if (rzmcCadence != null && !rzmcCadence.begin(level.getServer().getTickCount(), 2)) {
++                ServerPlayer serverPlayer = (ServerPlayer)player;
++                serverPlayer.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(level, pos));
++                serverPlayer.connection.send(new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(level, directionOffsetPos));
++                player.containerMenu.sendAllDataToRemote();
++                return InteractionResult.FAIL;
++            }
++            boolean rzmcAccepted = false;
++            try {
++                BlockState clicked = level.getBlockState(pos);
++                BlockPos placePos = clicked.getBlock() instanceof LiquidBlockContainer && this.content == Fluids.WATER ? pos : directionOffsetPos;
++                if (this.emptyContents(player, level, placePos, hitResult, hitResult.getDirection(), pos, itemStack, hand)) { // CraftBukkit
++                    this.checkExtraContent(player, level, itemStack, placePos);
++                    if (player instanceof ServerPlayer serverPlayer && this.content != Fluids.EMPTY) {
++                        CriteriaTriggers.PLACED_BLOCK.trigger(serverPlayer, placePos, itemStack);
++                    }
+ 
+-                player.awardStat(Stats.ITEM_USED.get(this));
+-                ItemStack emptyResult = ItemUtils.createFilledResult(itemStack, player, getEmptySuccessItem(itemStack, player));
+-                return InteractionResult.SUCCESS.heldItemTransformedTo(emptyResult);
+-            } else {
+-                if (this.content == Fluids.EMPTY) {
+-                    BlockState blockState = level.getBlockState(pos);
+-                    if (blockState.getBlock() instanceof BucketPickup bucketPickupBlock) {
+-                        // CraftBukkit start
+-                        ItemStack dummyFluid = bucketPickupBlock.pickupBlock(player, org.bukkit.craftbukkit.util.DummyLevelAccessor.INSTANCE, pos, blockState);
+-                        if (dummyFluid.isEmpty()) return InteractionResult.FAIL; // Don't fire event if the bucket won't be filled.
+-                        org.bukkit.event.player.PlayerBucketFillEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerBucketFillEvent(level, player, pos, pos, hitResult.getDirection(), itemStack, dummyFluid.getItem(), hand);
+-
+-                        if (event.isCancelled()) {
+-                            player.containerMenu.sendAllDataToRemote(); // SPIGOT-4541
+-                            return InteractionResult.FAIL;
+-                        }
+-                        // CraftBukkit end
+-                        ItemStack taken = bucketPickupBlock.pickupBlock(player, level, pos, blockState);
+-                        if (!taken.isEmpty()) {
+-                            player.awardStat(Stats.ITEM_USED.get(this));
+-                            bucketPickupBlock.getPickupSound().ifPresent(soundEvent -> player.playSound(soundEvent, 1.0F, 1.0F));
+-                            level.gameEvent(player, GameEvent.FLUID_PICKUP, pos);
+-                            ItemStack result = ItemUtils.createFilledResult(itemStack, player, org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getItemStack())); // CraftBukkit
+-                            if (!level.isClientSide()) {
+-                                CriteriaTriggers.FILLED_BUCKET.trigger((ServerPlayer)player, taken);
++                    player.awardStat(Stats.ITEM_USED.get(this));
++                    ItemStack emptyResult = ItemUtils.createFilledResult(itemStack, player, getEmptySuccessItem(itemStack, player));
++                    rzmcAccepted = true;
++                    return InteractionResult.SUCCESS.heldItemTransformedTo(emptyResult);
++                } else {
++                    if (this.content == Fluids.EMPTY) {
++                        BlockState blockState = level.getBlockState(pos);
++                        if (blockState.getBlock() instanceof BucketPickup bucketPickupBlock) {
++                            // CraftBukkit start
++                            ItemStack dummyFluid = bucketPickupBlock.pickupBlock(player, org.bukkit.craftbukkit.util.DummyLevelAccessor.INSTANCE, pos, blockState);
++                            if (dummyFluid.isEmpty()) return InteractionResult.FAIL; // Don't fire event if the bucket won't be filled.
++                            org.bukkit.event.player.PlayerBucketFillEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerBucketFillEvent(level, player, pos, pos, hitResult.getDirection(), itemStack, dummyFluid.getItem(), hand);
++
++                            if (event.isCancelled()) {
++                                player.containerMenu.sendAllDataToRemote(); // SPIGOT-4541
++                                return InteractionResult.FAIL;
++                            }
++                            // CraftBukkit end
++                            ItemStack taken = bucketPickupBlock.pickupBlock(player, level, pos, blockState);
++                            if (!taken.isEmpty()) {
++                                player.awardStat(Stats.ITEM_USED.get(this));
++                                bucketPickupBlock.getPickupSound().ifPresent(soundEvent -> player.playSound(soundEvent, 1.0F, 1.0F));
++                                level.gameEvent(player, GameEvent.FLUID_PICKUP, pos);
++                                ItemStack result = ItemUtils.createFilledResult(itemStack, player, org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getItemStack())); // CraftBukkit
++                                if (!level.isClientSide()) {
++                                    CriteriaTriggers.FILLED_BUCKET.trigger((ServerPlayer)player, taken);
++                                }
++
++                                rzmcAccepted = true;
++                                return InteractionResult.SUCCESS.heldItemTransformedTo(result);
+                             }
+-
+-                            return InteractionResult.SUCCESS.heldItemTransformedTo(result);
+                         }
+                     }
+-                }
+ 
+-                return InteractionResult.FAIL;
++                    return InteractionResult.FAIL;
++                }
++            } finally {
++                if (rzmcCadence != null) rzmcCadence.complete(rzmcAccepted);
+             }
+         } else {
+             return InteractionResult.FAIL;
