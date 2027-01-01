@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 18:46:24 +0500
+Subject: [PATCH] BugFix v0.88: Extend interaction cadence and synchronize
+ bucket cooldown
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index d6de12e..4989047 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -55,6 +55,8 @@ public class ServerPlayerGameMode {
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcBoneMealCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcBookCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcTrialSpawnerCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcComposterCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcFireChargeCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private GameType gameModeForPlayer = GameType.DEFAULT_MODE;
+     private @Nullable GameType previousGameModeForPlayer;
+     private boolean isDestroyingBlock;
+@@ -527,6 +529,17 @@ public class ServerPlayerGameMode {
+         try {
+             result = itemStack.use(level, player, hand);
+             rzmcAccepted = result.consumesAction();
++            if (rzmcAccepted && org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
++                && net.minecraft.world.item.BucketItem.rzmcIsStandardFluidBucket(stackBeforeUse)
++                && result instanceof InteractionResult.Success success) {
++                ItemStack rzmcResultBucket = Objects.requireNonNullElse(success.heldItemTransformedTo(), player.getItemInHand(hand));
++                if (net.minecraft.world.item.BucketItem.rzmcIsStandardFluidBucket(rzmcResultBucket)) {
++                    var cooldowns = player.getCooldowns();
++                    if (cooldowns.getRemainingCooldown(cooldowns.getCooldownGroup(rzmcResultBucket)) < 2) {
++                        cooldowns.addCooldown(rzmcResultBucket, 2);
++                    }
++                }
++            }
+             if (rzmcBook && rzmcAccepted) {
+                 var cooldowns = player.getCooldowns();
+                 if (cooldowns.getRemainingCooldown(cooldowns.getCooldownGroup(stackBeforeUse)) < 4) {
+@@ -671,10 +684,12 @@ public class ServerPlayerGameMode {
+                     && state.getValue(net.minecraft.world.level.block.CakeBlock.BITES) == 0
+                     && player.getItemInHand(hand).is(net.minecraft.tags.ItemTags.CANDLES)
+                     && rzmcIsStackedDecoration(player.getItemInHand(hand));
+-                final int rzmcBlockDelay = !org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse ? 0 : rzmcCandleOnCake ? 4
+-                    : org.purpurmc.purpur.network.NativeBlockUsePolicy.delay(state, level, pos, player.getItemInHand(hand), hand);
+-                final var rzmcBlockCadence = rzmcCandleOnCake ? this.rzmcDecorationCadence
+-                    : rzmcBlockDelay == 8 ? this.rzmcOpenBlockCadence : this.rzmcBlockInteractionCadence;
++                final boolean rzmcChargeOnBlock = state.getBlock() instanceof net.minecraft.world.level.block.TntBlock
++                    && player.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.FireChargeItem;
++                final int rzmcBlockDelay = !org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse ? 0 : (rzmcCandleOnCake || rzmcChargeOnBlock) ? 4
++                    : org.purpurmc.purpur.network.NativeBlockUsePolicy.delay(state, level, pos, player, player.getItemInHand(hand), hand, hitResult.getDirection());
++                final var rzmcBlockCadence = rzmcCandleOnCake ? this.rzmcDecorationCadence : rzmcChargeOnBlock ? this.rzmcFireChargeCadence
++                    : rzmcBlockDelay == 8 ? this.rzmcOpenBlockCadence : rzmcBlockDelay == 2 ? this.rzmcComposterCadence : this.rzmcBlockInteractionCadence;
+                 final boolean rzmcBlockReserved = rzmcBlockDelay > 0;
+                 if (rzmcBlockReserved && !rzmcBlockCadence.begin(this.level.getServer().getTickCount(), rzmcBlockDelay)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+@@ -708,10 +723,12 @@ public class ServerPlayerGameMode {
+                 final boolean rzmcBoneMeal = itemStack.getItem() instanceof net.minecraft.world.item.BoneMealItem;
+                 final boolean rzmcTrialSpawnerToggle = state.getBlock() instanceof net.minecraft.world.level.block.TrialSpawnerBlock
+                     && itemStack.getItem() instanceof net.minecraft.world.item.DebugStickItem;
++                final boolean rzmcFireCharge = itemStack.getItem() instanceof net.minecraft.world.item.FireChargeItem;
+                 final boolean rzmcPlacementReserved = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+-                    && (rzmcCrystal || rzmcDecoration || rzmcBoneMeal || rzmcTrialSpawnerToggle || itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem);
++                    && (rzmcCrystal || rzmcDecoration || rzmcBoneMeal || rzmcTrialSpawnerToggle || rzmcFireCharge || itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem);
+                 final var rzmcPlacementCadence = rzmcCrystal ? this.rzmcCrystalCadence : rzmcDecoration ? this.rzmcDecorationCadence
+-                    : rzmcBoneMeal ? this.rzmcBoneMealCadence : rzmcTrialSpawnerToggle ? this.rzmcTrialSpawnerCadence : this.rzmcSpawnEggCadence;
++                    : rzmcBoneMeal ? this.rzmcBoneMealCadence : rzmcTrialSpawnerToggle ? this.rzmcTrialSpawnerCadence
++                    : rzmcFireCharge ? this.rzmcFireChargeCadence : this.rzmcSpawnEggCadence;
+                 if (rzmcPlacementReserved && !rzmcPlacementCadence.begin(this.level.getServer().getTickCount(), 4)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+                 }
+diff --git a/net/minecraft/world/level/block/RedstoneWireBlock.java b/net/minecraft/world/level/block/RedstoneWireBlock.java
+index ede64a0..75d7274 100644
+--- a/net/minecraft/world/level/block/RedstoneWireBlock.java
++++ b/net/minecraft/world/level/block/RedstoneWireBlock.java
+@@ -187,6 +187,10 @@ public class RedstoneWireBlock extends Block {
+             );
+     }
+ 
++    public static boolean rzmcCanChangeShape(final BlockState state) {
++        return isCross(state) || isDot(state);
++    }
++
+     private static boolean isCross(final BlockState state) {
+         return state.getValue(NORTH).isConnected()
+             && state.getValue(SOUTH).isConnected()
