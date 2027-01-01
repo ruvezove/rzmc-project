@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:19:53 +0500
+Subject: [PATCH] RZMC v0.34: Reduce redundant light update copies and lookups
+
+Port from the previous RZMC source tree; original patches: 0006-RZMC-lighting.patch
+
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/PlatformHooks.java b/src/main/java/ca/spottedleaf/moonrise/common/PlatformHooks.java
+index d47b872e3..e1b857474 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/PlatformHooks.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/PlatformHooks.java
+@@ -38,6 +38,16 @@ public interface PlatformHooks extends ChunkSystemHooks {
+ 
+     public int getLightEmission(final BlockState blockState, final BlockGetter world, final BlockPos pos);
+ 
++    // RZMC start - permit source scans to avoid calculating positions for non-emitting states
++    /**
++     * True only when getLightEmission returns exactly BlockState.getLightEmission() for all
++     * positions and worlds, without position-dependent side effects.
++     */
++    public default boolean usesBlockStateLightEmission() {
++        return false;
++    }
++    // RZMC end - permit source scans to avoid calculating positions for non-emitting states
++
+     public Predicate<BlockState> maybeHasLightEmission();
+ 
+     public boolean hasCurrentlyLoadingChunk();
