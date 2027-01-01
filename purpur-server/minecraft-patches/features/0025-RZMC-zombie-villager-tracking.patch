@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:46:00 +0500
+Subject: [PATCH] RZMC v0.04: Synchronize zombie villager profession on
+ tracking
+
+Backport reference: https://github.com/PaperMC/Paper/pull/14509
+
+diff --git a/net/minecraft/world/entity/monster/zombie/ZombieVillager.java b/net/minecraft/world/entity/monster/zombie/ZombieVillager.java
+index 7fdc465..2c82af7 100644
+--- a/net/minecraft/world/entity/monster/zombie/ZombieVillager.java
++++ b/net/minecraft/world/entity/monster/zombie/ZombieVillager.java
+@@ -442,6 +442,13 @@ public class ZombieVillager extends Zombie implements VillagerDataHolder {
+         return this.entityData.get(DATA_VILLAGER_DATA);
+     }
+ 
++    // RZMC - Always synchronize the random default profession when tracking begins.
++    @Override
++    public void startSeenByPlayer(final ServerPlayer player) {
++        super.startSeenByPlayer(player);
++        this.resendPossiblyDesyncedDataValues(java.util.List.of(DATA_VILLAGER_DATA), player);
++    }
++
+     public int getVillagerXp() {
+         return this.villagerXp;
+     }
