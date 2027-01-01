@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 18:07:49 +0500
+Subject: [PATCH] BugFix v0.88: Limit book and spawner interactions and reject
+ unchanged spawn settings
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index b16f6cb..2d3beef 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -53,6 +53,8 @@ public class ServerPlayerGameMode {
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcBucketCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcCandleCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcBoneMealCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcBookCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcTrialSpawnerCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private GameType gameModeForPlayer = GameType.DEFAULT_MODE;
+     private @Nullable GameType previousGameModeForPlayer;
+     private boolean isDestroyingBlock;
+@@ -504,15 +506,18 @@ public class ServerPlayerGameMode {
+             && itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem;
+         final boolean rzmcBoat = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+             && itemStack.getItem() instanceof net.minecraft.world.item.BoatItem;
+-        final Integer rzmcOverride = rzmcInstant && !rzmcEgg && !rzmcBoat
++        final boolean rzmcBook = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
++            && itemStack.getItem() instanceof net.minecraft.world.item.WritableBookItem;
++        final Integer rzmcOverride = rzmcInstant && !rzmcEgg && !rzmcBoat && !rzmcBook
+             ? org.purpurmc.purpur.RzmcConfig.rzmcProjectileCooldownOverrides.get(
+                 net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(itemStack.getItem()).toString())
+             : null;
+-        final int rzmcDelay = (rzmcEgg || rzmcBoat) ? 4 : rzmcInstant
++        final int rzmcDelay = (rzmcEgg || rzmcBoat || rzmcBook) ? 4 : rzmcInstant
+             ? (rzmcOverride == null ? org.purpurmc.purpur.RzmcConfig.rzmcInstantUseDelayTicks : rzmcOverride)
+             : 0;
+         final boolean rzmcReserved = rzmcDelay > 0;
+-        final var rzmcItemCadence = rzmcEgg ? this.rzmcSpawnEggCadence : rzmcBoat ? this.rzmcBoatCadence : this.rzmcInstantUseCadence;
++        final var rzmcItemCadence = rzmcEgg ? this.rzmcSpawnEggCadence : rzmcBoat ? this.rzmcBoatCadence
++            : rzmcBook ? this.rzmcBookCadence : this.rzmcInstantUseCadence;
+         if (rzmcReserved && !rzmcItemCadence.begin(this.level.getServer().getTickCount(), rzmcDelay)) {
+             player.containerMenu.forceHeldSlot(hand);
+             return InteractionResult.FAIL;
+@@ -695,10 +700,12 @@ public class ServerPlayerGameMode {
+                 final boolean rzmcCrystal = itemStack.getItem() instanceof net.minecraft.world.item.EndCrystalItem;
+                 final boolean rzmcCandle = rzmcIsCandle(itemStack);
+                 final boolean rzmcBoneMeal = itemStack.getItem() instanceof net.minecraft.world.item.BoneMealItem;
++                final boolean rzmcTrialSpawnerToggle = state.getBlock() instanceof net.minecraft.world.level.block.TrialSpawnerBlock
++                    && itemStack.getItem() instanceof net.minecraft.world.item.DebugStickItem;
+                 final boolean rzmcPlacementReserved = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+-                    && (rzmcCrystal || rzmcCandle || rzmcBoneMeal || itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem);
++                    && (rzmcCrystal || rzmcCandle || rzmcBoneMeal || rzmcTrialSpawnerToggle || itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem);
+                 final var rzmcPlacementCadence = rzmcCrystal ? this.rzmcCrystalCadence : rzmcCandle ? this.rzmcCandleCadence
+-                    : rzmcBoneMeal ? this.rzmcBoneMealCadence : this.rzmcSpawnEggCadence;
++                    : rzmcBoneMeal ? this.rzmcBoneMealCadence : rzmcTrialSpawnerToggle ? this.rzmcTrialSpawnerCadence : this.rzmcSpawnEggCadence;
+                 if (rzmcPlacementReserved && !rzmcPlacementCadence.begin(this.level.getServer().getTickCount(), 4)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+                 }
+diff --git a/net/minecraft/world/item/SpawnEggItem.java b/net/minecraft/world/item/SpawnEggItem.java
+index 6f3d765..d6f61ba 100644
+--- a/net/minecraft/world/item/SpawnEggItem.java
++++ b/net/minecraft/world/item/SpawnEggItem.java
+@@ -80,7 +80,13 @@ public class SpawnEggItem extends Item {
+                     // Purpur end - PlayerSetSpawnerTypeWithEggEvent
+                     Player player = context.getPlayer();
+                     TypedEntityData<EntityType<?>> entityData = itemStack.get(DataComponents.ENTITY_DATA);
+-                    if (player != null && entityData != null && level.getServer().getPlayerList().isOp(player.nameAndId())) {
++                    final boolean useEntityData = player != null && entityData != null && level.getServer().getPlayerList().isOp(player.nameAndId());
++                    if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse && player instanceof ServerPlayer
++                        && rzmcAlreadyConfigured(spawnerHolder, type, useEntityData ? entityData : null)) {
++                        player.containerMenu.forceHeldSlot(context.getHand());
++                        return InteractionResult.FAIL;
++                    }
++                    if (useEntityData) {
+                         spawnerHolder.setEntityData(entityData, level.getRandom());
+                     } else {
+                         spawnerHolder.setEntityId(type, level.getRandom());
+@@ -106,6 +112,28 @@ public class SpawnEggItem extends Item {
+         }
+     }
+ 
++    private static boolean rzmcAlreadyConfigured(Spawner spawner, EntityType<?> type, @Nullable TypedEntityData<EntityType<?>> entityData) {
++        if (spawner instanceof net.minecraft.world.level.block.entity.SpawnerBlockEntity mobSpawner) {
++            var base = mobSpawner.getSpawner();
++            var current = base.nextSpawnData;
++            if (current == null) return false;
++            if (entityData == null) {
++                return base.spawnPotentials.isEmpty() && current.getEntityToSpawn().read("id", EntityType.CODEC).orElse(null) == type;
++            }
++            var copy = new net.minecraft.world.level.SpawnData(current.getEntityToSpawn().copy(), current.getCustomSpawnRules(), current.getEquipment());
++            return !entityData.loadInto(copy, BuiltInRegistries.ENTITY_TYPE);
++        }
++        if (spawner instanceof net.minecraft.world.level.block.entity.TrialSpawnerBlockEntity trialBlock) {
++            var trial = trialBlock.getTrialSpawner();
++            var normal = trial.normalConfig();
++            var ominous = trial.ominousConfig();
++            return entityData == null
++                ? normal.equals(normal.withSpawning(type)) && ominous.equals(ominous.withSpawning(type))
++                : normal.equals(normal.withSpawning(entityData)) && ominous.equals(ominous.withSpawning(entityData));
++        }
++        return false;
++    }
++
+     private static InteractionResult spawnMob(
+         final EntityType<?> type,
+         final @Nullable LivingEntity user,

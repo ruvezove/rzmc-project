@@ -10,6 +10,7 @@ import net.minecraft.world.level.block.AbstractBedBlock;
 import net.minecraft.world.level.block.AbstractChestBlock;
 import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.ComparatorBlock;
+import net.minecraft.world.level.block.ChiseledBookShelfBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.JukeboxBlock;
@@ -32,7 +33,8 @@ public final class NativeBlockUsePolicy {
                 : (item.has(DataComponents.JUKEBOX_PLAYABLE) ? 4 : 0);
         }
         if (block instanceof LeverBlock || block instanceof ButtonBlock || block instanceof ComparatorBlock
-            || block instanceof RepeaterBlock || block instanceof AbstractBedBlock || block instanceof AbstractChestBlock<?>) {
+            || block instanceof RepeaterBlock || block instanceof AbstractBedBlock || block instanceof AbstractChestBlock<?>
+            || block instanceof ChiseledBookShelfBlock) {
             return 4;
         }
         if (state.hasBlockEntity() && level.getBlockEntity(pos) instanceof Container) return 4;
