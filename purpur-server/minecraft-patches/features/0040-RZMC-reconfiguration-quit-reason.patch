@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:55:40 +0500
+Subject: [PATCH] RZMC v0.19: Report reconfiguration quit reason
+
+Backport reference: https://github.com/PaperMC/Paper/pull/14589
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index a830981..c491315 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2966,6 +2966,7 @@ public class ServerGamePacketListenerImpl
+ 
+     public void switchToConfig() {
+         this.waitingForSwitchToConfig = true;
++        this.player.quitReason = org.bukkit.event.player.PlayerQuitEvent.QuitReason.RECONFIGURATION; // Paper - Add API for quit reason
+         this.removePlayerFromWorld();
+         this.send(ClientboundStartConfigurationPacket.INSTANCE);
+         this.connection.setupOutboundProtocol(ConfigurationProtocols.CLIENTBOUND);
