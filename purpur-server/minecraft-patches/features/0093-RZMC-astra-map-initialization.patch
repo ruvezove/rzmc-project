@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:34:07 +0500
+Subject: [PATCH] RZMC v0.80: Optimize map render initialization and explorer
+ map persistence
+
+Port from the previous RZMC source tree; original patches: 0421-RZMC-Astra-W022.patch, 0432-RZMC-Astra-N009.patch
+
+diff --git a/net/minecraft/world/item/MapItem.java b/net/minecraft/world/item/MapItem.java
+index ab8145d..1b87b17 100644
+--- a/net/minecraft/world/item/MapItem.java
++++ b/net/minecraft/world/item/MapItem.java
+@@ -215,8 +215,11 @@ public class MapItem extends Item {
+     public static void renderBiomePreviewMap(final ServerLevel level, final ItemStack mapItemStack) {
+         MapItemSavedData data = getSavedData(mapItemStack, level);
+         if (data != null) {
+-            data.isExplorerMap = true; // Purpur - Explorer Map API
+             if (level.dimension() == data.dimension) {
++                if (!data.isExplorerMap) {
++                    data.isExplorerMap = true;
++                    data.setDirty(); // A flat biome preview may leave every pixel unchanged.
++                }
+                 int scale = 1 << data.scale;
+                 int centerX = data.centerX;
+                 int centerZ = data.centerZ;
+diff --git a/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java b/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
+index afc9636..526ff49 100644
+--- a/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
++++ b/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
+@@ -67,9 +67,9 @@ public class MapItemSavedData extends SavedData {
+     public boolean trackingPosition;
+     public boolean unlimitedTracking;
+     public byte scale;
+-    public byte[] colors = new byte[16384];
++    public byte[] colors;
+     public boolean locked;
+-    private final org.bukkit.craftbukkit.map.RenderData vanillaRender = new org.bukkit.craftbukkit.map.RenderData(); // Paper - Use Vanilla map renderer when possible
++    private final org.bukkit.craftbukkit.map.RenderData vanillaRender;
+     public final List<MapItemSavedData.HoldingPlayer> carriedBy = Lists.newArrayList();
+     public final Map<Player, MapItemSavedData.HoldingPlayer> carriedByPlayers = Maps.newHashMap();
+     private final Map<String, MapBanner> bannerMarkers = Maps.newHashMap();
+@@ -100,6 +100,21 @@ public class MapItemSavedData extends SavedData {
+         final boolean locked,
+         final ResourceKey<Level> dimension
+     ) {
++        this(centerX, centerZ, scale, trackingPosition, unlimitedTracking, locked, dimension, new byte[16384]);
++    }
++
++    private MapItemSavedData(
++        final int centerX,
++        final int centerZ,
++        final byte scale,
++        final boolean trackingPosition,
++        final boolean unlimitedTracking,
++        final boolean locked,
++        final ResourceKey<Level> dimension,
++        final byte[] colors
++    ) {
++        this.colors = colors;
++        this.vanillaRender = new org.bukkit.craftbukkit.map.RenderData(colors);
+         this.scale = scale;
+         this.centerX = centerX;
+         this.centerZ = centerZ;
+@@ -109,7 +124,6 @@ public class MapItemSavedData extends SavedData {
+         this.locked = locked;
+         // CraftBukkit start
+         this.mapView = new org.bukkit.craftbukkit.map.CraftMapView(this);
+-        this.vanillaRender.buffer = colors; // Paper - Use Vanilla map renderer when possible
+         // CraftBukkit end
+     }
+ 
+@@ -144,10 +158,8 @@ public class MapItemSavedData extends SavedData {
+         final List<MapBanner> banners,
+         final List<MapFrame> frames
+     ) {
+-        this(centerX, centerZ, (byte)Mth.clamp(scale, 0, 4), trackingPosition, unlimitedTracking, locked, dimension);
+-        if (colors.array().length == 16384) {
+-            this.colors = colors.array();
+-        }
++        this(centerX, centerZ, (byte)Mth.clamp(scale, 0, 4), trackingPosition, unlimitedTracking, locked, dimension,
++            colors.array().length == 16384 ? colors.array() : new byte[16384]);
+ 
+         for (MapBanner banner : banners) {
+             this.bannerMarkers.put(banner.getId(), banner);
+@@ -158,8 +170,6 @@ public class MapItemSavedData extends SavedData {
+             this.frameMarkers.put(frame.getId(), frame);
+             this.addDecoration(MapDecorationTypes.FRAME, null, getFrameKey(frame.entityId()), frame.pos().getX(), frame.pos().getZ(), frame.rotation(), null);
+         }
+-
+-        this.vanillaRender.buffer = colors.array(); // Paper - Use Vanilla map renderer when possible
+     }
+ 
+     public static MapItemSavedData createFresh(

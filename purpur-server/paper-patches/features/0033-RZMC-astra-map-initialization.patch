@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:34:08 +0500
+Subject: [PATCH] RZMC v0.80: Optimize map render initialization and explorer
+ map persistence
+
+Port from the previous RZMC source tree; original patches: 0421-RZMC-Astra-W022.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/map/RenderData.java b/src/main/java/org/bukkit/craftbukkit/map/RenderData.java
+index 782f5df38..f83b0d115 100644
+--- a/src/main/java/org/bukkit/craftbukkit/map/RenderData.java
++++ b/src/main/java/org/bukkit/craftbukkit/map/RenderData.java
+@@ -7,5 +7,13 @@ import org.bukkit.map.MapCursor;
+ public class RenderData {
+ 
+     public final List<MapCursor> cursors = new ArrayList<>();
+-    public byte[] buffer = new byte[128 * 128];
++    public byte[] buffer;
++
++    public RenderData() {
++        this.buffer = new byte[128 * 128];
++    }
++
++    public RenderData(byte[] buffer) {
++        this.buffer = buffer;
++    }
+ }
