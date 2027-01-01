@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 21:18:45 +0500
+Subject: [PATCH] BugFix: Correct creative block interaction cadence
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 38eff52..eee91a0 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -438,8 +438,8 @@ public class ServerPlayerGameMode {
+     }
+ 
+     private boolean rzmcDestroyPlayerBlock(BlockPos pos, boolean nativeInstant) {
+-        // Instant completion is authorised by native game mode or native block damage, not by a client timing flag.
+-        if (!org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak || nativeInstant) return this.destroyBlock(pos);
++        // Preserve native instant survival mining; creative uses its normal immediate break with per-tick admission.
++        if (!org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak || (nativeInstant && !this.isCreative())) return this.destroyBlock(pos);
+         if (!this.rzmcBlockBreakCadence.begin(this.level.getServer().getTickCount(), org.purpurmc.purpur.RzmcConfig.rzmcBlockBreakDelayTicks)) return false;
+         boolean accepted = false;
+         try {
+@@ -823,7 +823,9 @@ public class ServerPlayerGameMode {
+                 }
+                 final boolean rzmcOrdinaryPlacement = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastPlace
+                     && !rzmcDecoration && itemStack.getItem() instanceof net.minecraft.world.item.BlockItem;
+-                if (rzmcOrdinaryPlacement && !this.rzmcOrdinaryPlacementCadence.begin(this.level.getServer().getTickCount(), org.purpurmc.purpur.RzmcConfig.rzmcBlockPlacementDelayTicks)) {
++                final int rzmcPlaceDelay = this.isCreative() ? org.purpurmc.purpur.RzmcConfig.rzmcCreativePlacementDelayTicks
++                    : org.purpurmc.purpur.RzmcConfig.rzmcBlockPlacementDelayTicks;
++                if (rzmcOrdinaryPlacement && !this.rzmcOrdinaryPlacementCadence.begin(this.level.getServer().getTickCount(), rzmcPlaceDelay)) {
+                     if (rzmcPlacementReserved) rzmcPlacementCadence.complete(false);
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+                 }

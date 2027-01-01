@@ -24,6 +24,7 @@ public final class RzmcConfig {
     public static int rzmcBlockBreakDelayTicks = 1;
     public static boolean rzmcNativeFastPlace = true;
     public static int rzmcBlockPlacementDelayTicks = 4;
+    public static int rzmcCreativePlacementDelayTicks = 1;
     public static int rzmcInstantUseDelayTicks = 4;
     public static Map<String, Integer> rzmcProjectileCooldownOverrides = Map.of();
 
@@ -74,6 +75,7 @@ public final class RzmcConfig {
             next.addDefault("settings.security.block-break-delay-ticks", 1);
             next.addDefault("settings.security.native-fast-place", true);
             next.addDefault("settings.security.block-placement-delay-ticks", 4);
+            next.addDefault("settings.security.creative-block-placement-delay-ticks", 1);
             next.addDefault(INSTANT_DELAY, 4);
             if (!next.contains(COOLDOWNS, true)) next.createSection(COOLDOWNS);
             Map<String, Integer> overrides = new HashMap<>();
@@ -94,6 +96,7 @@ public final class RzmcConfig {
             rzmcBlockBreakDelayTicks = Math.clamp(next.getInt("settings.security.block-break-delay-ticks", 1), 1, 1200);
             rzmcNativeFastPlace = next.getBoolean("settings.security.native-fast-place", true);
             rzmcBlockPlacementDelayTicks = Math.clamp(next.getInt("settings.security.block-placement-delay-ticks", 4), 1, 1200);
+            rzmcCreativePlacementDelayTicks = Math.clamp(next.getInt("settings.security.creative-block-placement-delay-ticks", 1), 1, 1200);
             rzmcInstantUseDelayTicks = Math.clamp(next.getInt(INSTANT_DELAY, 4), 1, 1200);
             rzmcProjectileCooldownOverrides = Map.copyOf(overrides);
             rzmcNativeBadPackets = next.getBoolean(BAD_PACKETS, true);
