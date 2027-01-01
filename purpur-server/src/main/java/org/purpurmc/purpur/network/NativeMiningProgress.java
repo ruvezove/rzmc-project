@@ -1,6 +1,6 @@
 package org.purpurmc.purpur.network;
 
-/** A single server-owned native progress counter. No time credit for an unobserved interval. */
+/** Per-target native digging simulation: each observed server tick uses the current vanilla destruction rate. */
 public final class NativeMiningProgress {
     public enum Mode {
         STRICT, LEGACY;
@@ -10,7 +10,7 @@ public final class NativeMiningProgress {
     }
     private boolean active;
     private int lastTick;
-    private float progress;
+    private double progress;
 
     public void start(int tick, float first) {
         active = true;
@@ -22,9 +22,9 @@ public final class NativeMiningProgress {
         if (!active) return 0.0F;
         if (tick != lastTick) {
             lastTick = tick;
-            progress = Math.min(1.0F, progress + bounded(nativeRate));
+            progress = Math.min(1.0, progress + bounded(nativeRate));
         }
-        return progress;
+        return (float) progress;
     }
 
     /** A completion request terminates the session, whether or not enough native work was done. */

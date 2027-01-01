@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 20:16:36 +0500
+Subject: [PATCH] BugFix v0.93: Preserve native instant mining eligibility
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 9238f88..38eff52 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -199,7 +199,7 @@ public class ServerPlayerGameMode {
+                     BlockPos target = this.delayedDestroyPos;
+                     if (org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) this.rzmcResetMining();
+                     else this.hasDelayedDestroy = false;
+-                    if (!this.rzmcDestroyPlayerBlock(target)) this.player.connection.rzmcSendLoadedBlockCorrection(this.level, target);
++                    if (!this.rzmcDestroyPlayerBlock(target, false)) this.player.connection.rzmcSendLoadedBlockCorrection(this.level, target);
+                 }
+             }
+         } else if (this.isDestroyingBlock) {
+@@ -287,7 +287,7 @@ public class ServerPlayerGameMode {
+                 // CraftBukkit end
+ 
+                 if (this.player.getAbilities().instabuild) {
+-                    this.destroyAndAck(pos, sequence, "creative destroy");
++                    this.rzmcDestroyAndAck(pos, sequence, "creative destroy", true);
+                     return;
+                 }
+ 
+@@ -342,7 +342,7 @@ public class ServerPlayerGameMode {
+                 // CraftBukkit end
+ 
+                 if (!blockState.isAir() && progress >= 1.0F) {
+-                    this.destroyAndAck(pos, sequence, "insta mine");
++                    this.rzmcDestroyAndAck(pos, sequence, "insta mine", true);
+                 } else {
+                     if (this.isDestroyingBlock) {
+                         this.player.connection.send(new ClientboundBlockUpdatePacket(this.destroyPos, this.level.getBlockState(this.destroyPos)));
+@@ -437,8 +437,9 @@ public class ServerPlayerGameMode {
+         org.bukkit.craftbukkit.event.CraftEventFactory.callBlockDamageAbortEvent(this.player, pos, this.player.getInventory().getSelectedItem()); // CraftBukkit
+     }
+ 
+-    private boolean rzmcDestroyPlayerBlock(BlockPos pos) {
+-        if (!org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak) return this.destroyBlock(pos);
++    private boolean rzmcDestroyPlayerBlock(BlockPos pos, boolean nativeInstant) {
++        // Instant completion is authorised by native game mode or native block damage, not by a client timing flag.
++        if (!org.purpurmc.purpur.RzmcConfig.rzmcNativeFastBreak || nativeInstant) return this.destroyBlock(pos);
+         if (!this.rzmcBlockBreakCadence.begin(this.level.getServer().getTickCount(), org.purpurmc.purpur.RzmcConfig.rzmcBlockBreakDelayTicks)) return false;
+         boolean accepted = false;
+         try {
+@@ -450,7 +451,11 @@ public class ServerPlayerGameMode {
+     }
+ 
+     public void destroyAndAck(final BlockPos pos, final int sequence, final String exitId) {
+-        if (this.rzmcDestroyPlayerBlock(pos)) {
++        this.rzmcDestroyAndAck(pos, sequence, exitId, false);
++    }
++
++    private void rzmcDestroyAndAck(BlockPos pos, int sequence, String exitId, boolean nativeInstant) {
++        if (this.rzmcDestroyPlayerBlock(pos, nativeInstant)) {
+             this.debugLogging(pos, true, sequence, exitId);
+         } else {
+             this.player.connection.rzmcSendLoadedBlockCorrection(this.level, pos);
