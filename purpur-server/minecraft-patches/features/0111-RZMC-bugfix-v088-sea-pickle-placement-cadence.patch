@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 18:21:17 +0500
+Subject: [PATCH] BugFix v0.88: Extend decoration placement cadence to sea
+ pickles
+
+
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index c5da566..d6de12e 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -51,7 +51,7 @@ public class ServerPlayerGameMode {
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcMilkCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcBoatCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcBucketCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+-    private final org.purpurmc.purpur.network.NativeUseCadence rzmcCandleCadence = new org.purpurmc.purpur.network.NativeUseCadence();
++    private final org.purpurmc.purpur.network.NativeUseCadence rzmcDecorationCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcBoneMealCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcBookCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+     private final org.purpurmc.purpur.network.NativeUseCadence rzmcTrialSpawnerCadence = new org.purpurmc.purpur.network.NativeUseCadence();
+@@ -670,10 +670,10 @@ public class ServerPlayerGameMode {
+                 final boolean rzmcCandleOnCake = state.getBlock() instanceof net.minecraft.world.level.block.CakeBlock
+                     && state.getValue(net.minecraft.world.level.block.CakeBlock.BITES) == 0
+                     && player.getItemInHand(hand).is(net.minecraft.tags.ItemTags.CANDLES)
+-                    && rzmcIsCandle(player.getItemInHand(hand));
++                    && rzmcIsStackedDecoration(player.getItemInHand(hand));
+                 final int rzmcBlockDelay = !org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse ? 0 : rzmcCandleOnCake ? 4
+                     : org.purpurmc.purpur.network.NativeBlockUsePolicy.delay(state, level, pos, player.getItemInHand(hand), hand);
+-                final var rzmcBlockCadence = rzmcCandleOnCake ? this.rzmcCandleCadence
++                final var rzmcBlockCadence = rzmcCandleOnCake ? this.rzmcDecorationCadence
+                     : rzmcBlockDelay == 8 ? this.rzmcOpenBlockCadence : this.rzmcBlockInteractionCadence;
+                 final boolean rzmcBlockReserved = rzmcBlockDelay > 0;
+                 if (rzmcBlockReserved && !rzmcBlockCadence.begin(this.level.getServer().getTickCount(), rzmcBlockDelay)) {
+@@ -704,13 +704,13 @@ public class ServerPlayerGameMode {
+             if (!itemStack.isEmpty() && !this.interactResult) { // Spigot -  add !this.interactResult SPIGOT-764
+                 UseOnContext context = new UseOnContext(player, hand, hitResult);
+                 final boolean rzmcCrystal = itemStack.getItem() instanceof net.minecraft.world.item.EndCrystalItem;
+-                final boolean rzmcCandle = rzmcIsCandle(itemStack);
++                final boolean rzmcDecoration = rzmcIsStackedDecoration(itemStack);
+                 final boolean rzmcBoneMeal = itemStack.getItem() instanceof net.minecraft.world.item.BoneMealItem;
+                 final boolean rzmcTrialSpawnerToggle = state.getBlock() instanceof net.minecraft.world.level.block.TrialSpawnerBlock
+                     && itemStack.getItem() instanceof net.minecraft.world.item.DebugStickItem;
+                 final boolean rzmcPlacementReserved = org.purpurmc.purpur.RzmcConfig.rzmcNativeFastUse
+-                    && (rzmcCrystal || rzmcCandle || rzmcBoneMeal || rzmcTrialSpawnerToggle || itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem);
+-                final var rzmcPlacementCadence = rzmcCrystal ? this.rzmcCrystalCadence : rzmcCandle ? this.rzmcCandleCadence
++                    && (rzmcCrystal || rzmcDecoration || rzmcBoneMeal || rzmcTrialSpawnerToggle || itemStack.getItem() instanceof net.minecraft.world.item.SpawnEggItem);
++                final var rzmcPlacementCadence = rzmcCrystal ? this.rzmcCrystalCadence : rzmcDecoration ? this.rzmcDecorationCadence
+                     : rzmcBoneMeal ? this.rzmcBoneMealCadence : rzmcTrialSpawnerToggle ? this.rzmcTrialSpawnerCadence : this.rzmcSpawnEggCadence;
+                 if (rzmcPlacementReserved && !rzmcPlacementCadence.begin(this.level.getServer().getTickCount(), 4)) {
+                     return this.rzmcRejectBlockUse(player, level, pos, state, hand);
+@@ -752,9 +752,10 @@ public class ServerPlayerGameMode {
+         }
+     }
+ 
+-    private static boolean rzmcIsCandle(ItemStack stack) {
++    private static boolean rzmcIsStackedDecoration(ItemStack stack) {
+         return stack.getItem() instanceof net.minecraft.world.item.BlockItem item
+-            && item.getBlock() instanceof net.minecraft.world.level.block.CandleBlock;
++            && (item.getBlock() instanceof net.minecraft.world.level.block.CandleBlock
++                || item.getBlock() instanceof net.minecraft.world.level.block.SeaPickleBlock);
+     }
+ 
+     public org.purpurmc.purpur.network.NativeUseCadence rzmcBucketCadence() {
