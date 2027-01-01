@@ -3,7 +3,9 @@ package org.purpurmc.purpur.entity;
 import com.mojang.logging.LogUtils;
 import io.papermc.paper.adventure.PaperAdventure;
 import net.kyori.adventure.text.Component;
-import net.minecraft.core.RegistryAccess;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.world.item.component.TypedEntityData;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
@@ -13,7 +15,7 @@ import net.minecraft.world.level.storage.ValueInput;
 import org.bukkit.block.EntityBlockStorage;
 import org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer;
 import org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry;
-import org.bukkit.craftbukkit.util.CraftChatMessage;
+import org.bukkit.craftbukkit.CraftRegistry;
 import org.bukkit.entity.Bee;
 import org.bukkit.entity.EntityType;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -28,19 +30,21 @@ public class PurpurStoredBee implements StoredEntity<Bee> {
     private static final CraftPersistentDataTypeRegistry DATA_TYPE_REGISTRY = new CraftPersistentDataTypeRegistry();
 
     private final EntityBlockStorage<Bee> blockStorage;
-    private final BeehiveBlockEntity.BeeData handle;
+    private final BeehiveBlockEntity snapshot;
+    private BeehiveBlockEntity.BeeData handle;
     private final CraftPersistentDataContainer persistentDataContainer = new CraftPersistentDataContainer(PurpurStoredBee.DATA_TYPE_REGISTRY);
 
     private Component customName;
 
     public PurpurStoredBee(BeehiveBlockEntity.BeeData data, EntityBlockStorage<Bee> blockStorage, final BeehiveBlockEntity blockEntity) {
+        this.snapshot = blockEntity;
         this.handle = data;
         this.blockStorage = blockStorage;
 
-        CompoundTag customData = handle.occupant.entityData().copyTagWithEntityId();
+        CompoundTag customData = data.occupant.entityData().copyTagWithoutId();
 
         try (ProblemReporter.ScopedCollector scopedCollector = new ProblemReporter.ScopedCollector(blockEntity.problemPath(), LOGGER)) {
-            ValueInput valueInput = TagValueInput.create(scopedCollector, RegistryAccess.EMPTY, customData);
+            ValueInput valueInput = TagValueInput.create(scopedCollector, CraftRegistry.getMinecraftRegistry(), customData);
 
             net.minecraft.network.chat.Component customNameMinecraft = BlockEntity.parseCustomNameSafe(valueInput, "CustomName");
             this.customName = customNameMinecraft == null ? null : PaperAdventure.asAdventure(customNameMinecraft);
@@ -67,7 +71,7 @@ public class PurpurStoredBee implements StoredEntity<Bee> {
 
     @Override
     public @Nullable String getCustomName() {
-        return PaperAdventure.asPlain(customName, Locale.US);
+        return customName == null ? null : PaperAdventure.asPlain(customName, Locale.US);
     }
 
     @Override
@@ -106,11 +110,28 @@ public class PurpurStoredBee implements StoredEntity<Bee> {
 
     @Override
     public void update() {
-        handle.occupant.entityData().copyTagWithEntityId().put("BukkitValues", this.persistentDataContainer.toTagCompound());
-        if(customName == null) {
-            handle.occupant.entityData().copyTagWithEntityId().remove("CustomName");
-        } else {
-            handle.occupant.entityData().copyTagWithEntityId().putString("CustomName", CraftChatMessage.toJSON(PaperAdventure.asVanilla(customName)));
+        var occupants = this.snapshot.getStored();
+        int index = occupants.indexOf(this.handle);
+        if (index < 0) {
+            return;
         }
+
+        var original = this.handle.occupant.entityData();
+        CompoundTag data = original.copyTagWithoutId();
+        if (this.persistentDataContainer.isEmpty()) {
+            data.remove("BukkitValues");
+        } else {
+            data.put("BukkitValues", this.persistentDataContainer.toTagCompound().copy());
+        }
+        if (this.customName == null) {
+            data.remove("CustomName");
+        } else {
+            data.store("CustomName", ComponentSerialization.CODEC, CraftRegistry.getMinecraftRegistry().createSerializationContext(NbtOps.INSTANCE),
+                PaperAdventure.asVanilla(this.customName));
+        }
+
+        BeehiveBlockEntity.BeeData updated = this.handle.withEntityData(TypedEntityData.of(original.type(), data));
+        occupants.set(index, updated);
+        this.handle = updated;
     }
 }

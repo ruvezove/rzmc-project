@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:23:13 +0500
+Subject: [PATCH] RZMC v0.48: Preserve stored bee names and plugin data
+
+Port from the previous RZMC source tree; original patches: 0119-RZMC-051-audit-009.patch
+
+diff --git a/net/minecraft/world/level/block/entity/BeehiveBlockEntity.java b/net/minecraft/world/level/block/entity/BeehiveBlockEntity.java
+index 40653c8..f34f1fe 100644
+--- a/net/minecraft/world/level/block/entity/BeehiveBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BeehiveBlockEntity.java
+@@ -426,6 +426,13 @@ public class BeehiveBlockEntity extends BlockEntity {
+             return new BeehiveBlockEntity.Occupant(this.occupant.entityData, this.ticksInHive, this.occupant.minTicksInHive);
+         }
+ 
++        // Update a stored bee without mutating component data shared with item copies.
++        public BeeData withEntityData(final TypedEntityData<EntityType<?>> entityData) {
++            BeeData updated = new BeeData(new Occupant(entityData, this.ticksInHive, this.occupant.minTicksInHive));
++            updated.exitTickCounter = this.exitTickCounter;
++            return updated;
++        }
++
+         public boolean hasNectar() {
+             return this.occupant.entityData.getUnsafe().getBooleanOr("HasNectar", false);
+         }

@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:23:14 +0500
+Subject: [PATCH] RZMC v0.48: Preserve stored bee names and plugin data
+
+Port from the previous RZMC source tree; original patches: 0014-RZMC-051-audit-009.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftBeehive.java b/src/main/java/org/bukkit/craftbukkit/block/CraftBeehive.java
+index ffa217901..555f9833f 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftBeehive.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftBeehive.java
+@@ -13,22 +13,56 @@ import org.bukkit.block.Beehive;
+ import org.bukkit.craftbukkit.entity.CraftBee;
+ import org.bukkit.craftbukkit.util.CraftLocation;
+ import org.bukkit.entity.Bee;
++import org.purpurmc.purpur.entity.PurpurStoredBee;
+ 
+ public class CraftBeehive extends CraftBlockEntityState<BeehiveBlockEntity> implements Beehive {
+ 
+-    private final List<org.purpurmc.purpur.entity.StoredEntity<Bee>> storage = new ArrayList<>(); // Purpur - Stored Bee API
++    private final List<PurpurStoredBee> storage = new ArrayList<>();
++    // Snapshot edits are private until update(). Release must still use the published occupant.
++    private List<BeehiveBlockEntity.BeeData> published = List.of();
+ 
+     public CraftBeehive(World world, BeehiveBlockEntity blockEntity, boolean useSnapshot) {
+         super(world, blockEntity, useSnapshot);
+-        // Purpur start - load bees to be able to modify them individually - Stored Bee API
+-        for(BeehiveBlockEntity.BeeData data : blockEntity.getStored()) {
+-            storage.add(new org.purpurmc.purpur.entity.PurpurStoredBee(data, this, blockEntity));
+-        }
+-        // Purpur end - Stored Bee API
++        this.readBees();
++        this.bindPublished(blockEntity);
+     }
+ 
+     protected CraftBeehive(CraftBeehive state, Location location) {
+         super(state, location);
++        this.readBees();
++    }
++
++    private void readBees() {
++        this.storage.clear();
++        this.published = List.of();
++        BeehiveBlockEntity snapshot = this.getSnapshot();
++        for (BeehiveBlockEntity.BeeData data : snapshot.getStored()) {
++            this.storage.add(new PurpurStoredBee(data, this, snapshot));
++        }
++    }
++
++    private void bindPublished(BeehiveBlockEntity hive) {
++        if (hive != this.getSnapshot()) {
++            this.published = !this.storage.isEmpty() && this.storage.size() == hive.getStored().size()
++                ? new ArrayList<>(hive.getStored()) : List.of();
++        }
++    }
++
++    @Override
++    protected void load(BeehiveBlockEntity hive) {
++        super.load(hive);
++        // The superclass also invokes load before the fields above are initialized.
++        if (this.storage != null) {
++            this.readBees();
++        }
++    }
++
++    @Override
++    protected void applyTo(BeehiveBlockEntity hive) {
++        super.applyTo(hive);
++        if (hive != null) {
++            this.bindPublished(hive);
++        }
+     }
+ 
+     @Override
+@@ -81,9 +115,14 @@ public class CraftBeehive extends CraftBlockEntityState<BeehiveBlockEntity> impl
+             for (Entity bee : beehive.releaseBees(this.getHandle(), BeeReleaseStatus.BEE_RELEASED, true)) {
+                 bees.add((Bee) bee.getBukkitEntity());
+             }
++            for (int i = this.storage.size() - 1; i >= 0; i--) {
++                BeehiveBlockEntity.BeeData data = this.publishedBee(i, beehive);
++                if (data != null && !beehive.getStored().contains(data)) {
++                    this.forgetBee(i, beehive);
++                }
++            }
+         }
+ 
+-        storage.clear(); // Purpur - Stored Bee API
+         return bees;
+     }
+ 
+@@ -92,24 +131,35 @@ public class CraftBeehive extends CraftBlockEntityState<BeehiveBlockEntity> impl
+     public Bee releaseEntity(org.purpurmc.purpur.entity.StoredEntity<Bee> entity) {
+         ensureNoWorldGeneration();
+ 
+-        if(!getEntities().contains(entity)) {
++        int index = this.storage.indexOf(entity);
++        if (index < 0 || !this.isPlaced() || !(this.getBlockEntityFromWorld() instanceof BeehiveBlockEntity hive)) {
+             return null;
+         }
++        BeehiveBlockEntity.BeeData data = this.publishedBee(index, hive);
++        if (data == null || !hive.getStored().contains(data)) {
++            return null;
++        }
++        List<Entity> list = hive.releaseBee(this.getHandle(), data, BeeReleaseStatus.BEE_RELEASED, true);
++        if (list.size() == 1) {
++            this.forgetBee(index, hive);
++            return (Bee) list.getFirst().getBukkitEntity();
++        }
++        return null;
++    }
+ 
+-        if(isPlaced()) {
+-            BeehiveBlockEntity beehive = ((BeehiveBlockEntity) this.getBlockEntityFromWorld());
+-            BeehiveBlockEntity.BeeData data = ((org.purpurmc.purpur.entity.PurpurStoredBee) entity).getHandle();
+-
+-            List<Entity> list = beehive.releaseBee(getHandle(), data, BeeReleaseStatus.BEE_RELEASED, true);
+-
+-            if (list.size() == 1) {
+-                storage.remove(entity);
+-
+-                return (Bee) list.get(0).getBukkitEntity();
+-            }
++    private BeehiveBlockEntity.BeeData publishedBee(int index, BeehiveBlockEntity hive) {
++        if (hive == this.getSnapshot()) {
++            return this.storage.get(index).getHandle();
+         }
++        return index < this.published.size() ? this.published.get(index) : null;
++    }
+ 
+-        return null;
++    private void forgetBee(int index, BeehiveBlockEntity hive) {
++        PurpurStoredBee bee = this.storage.remove(index);
++        if (hive != this.getSnapshot()) {
++            this.published.remove(index);
++            this.getSnapshot().getStored().remove(bee.getHandle());
++        }
+     }
+ 
+     @Override
+@@ -128,7 +178,7 @@ public class CraftBeehive extends CraftBlockEntityState<BeehiveBlockEntity> impl
+         // Purpur start - check if new bee was added, and if yes, add to stored bees - Stored Bee API
+         List<BeehiveBlockEntity.BeeData> storedBeeData = this.getSnapshot().getStored();
+         if(length < storedBeeData.size()) {
+-            storage.add(new org.purpurmc.purpur.entity.PurpurStoredBee(storedBeeData.getLast(), this, this.getBlockEntity()));
++            this.storage.add(new PurpurStoredBee(storedBeeData.getLast(), this, this.getSnapshot()));
+         }
+         // Purpur end - Stored Bee API
+     }
+@@ -147,7 +197,8 @@ public class CraftBeehive extends CraftBlockEntityState<BeehiveBlockEntity> impl
+     @Override
+     public void clearEntities() {
+         getSnapshot().clearBees();
+-        storage.clear(); // Purpur - Stored Bee API
++        this.storage.clear();
++        this.published = List.of();
+     }
+     // Paper end
+ }
