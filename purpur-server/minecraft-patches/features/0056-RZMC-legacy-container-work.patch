@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:21:23 +0500
+Subject: [PATCH] RZMC v0.37: Reduce container transfer and block drop
+ allocation
+
+Port from the previous RZMC source tree; original patches: legacy-adapted-0022-RZMC-containers.patch
+
+diff --git a/net/minecraft/world/level/block/Block.java b/net/minecraft/world/level/block/Block.java
+index 6e8bd92..9793d8e 100644
+--- a/net/minecraft/world/level/block/Block.java
++++ b/net/minecraft/world/level/block/Block.java
+@@ -461,14 +461,18 @@ public class Block extends BlockBehaviour implements ItemLike {
+         if (stack.getItem() instanceof BlockItem) {
+             if (blockEntity != null && blockEntity.getLevel() instanceof ServerLevel) {
+                 net.minecraft.world.item.component.ItemLore lore = blockEntity.components().get(net.minecraft.core.component.DataComponents.LORE);
+-                net.minecraft.core.component.DataComponentPatch.Builder builder = net.minecraft.core.component.DataComponentPatch.builder();
+-                if (blockEntity.getLevel().purpurConfig.persistentTileEntityLore && lore != null) {
+-                    builder.set(net.minecraft.core.component.DataComponents.LORE, lore);
++                boolean copyLore = blockEntity.getLevel().purpurConfig.persistentTileEntityLore && lore != null;
++                boolean removeName = !blockEntity.getLevel().purpurConfig.persistentTileEntityDisplayName;
++                if (copyLore || removeName) {
++                    net.minecraft.core.component.DataComponentPatch.Builder builder = net.minecraft.core.component.DataComponentPatch.builder();
++                    if (copyLore) {
++                        builder.set(net.minecraft.core.component.DataComponents.LORE, lore);
++                    }
++                    if (removeName) {
++                        builder.remove(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
++                    }
++                    stack.applyComponents(builder.build());
+                 }
+-                if (!blockEntity.getLevel().purpurConfig.persistentTileEntityDisplayName) {
+-                    builder.remove(net.minecraft.core.component.DataComponents.CUSTOM_NAME);
+-                }
+-                stack.applyComponents(builder.build());
+             }
+         }
+         return stack;
+diff --git a/net/minecraft/world/level/block/entity/HopperBlockEntity.java b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
+index 30c312b..07561bb 100644
+--- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
+@@ -31,7 +31,7 @@ import org.jspecify.annotations.Nullable;
+ public class HopperBlockEntity extends RandomizableContainerBlockEntity implements Hopper {
+     public static final int MOVE_ITEM_SPEED = 8;
+     public static final int HOPPER_CONTAINER_SIZE = 5;
+-    private static final int[][] CACHED_SLOTS = new int[54][];
++    private static final int[][] CACHED_SLOTS = new int[55][];
+     private static final int NO_COOLDOWN_TIME = -1;
+     private static final Component DEFAULT_NAME = Component.translatable("container.hopper");
+     private NonNullList<ItemStack> items = NonNullList.withSize(5, ItemStack.EMPTY);
+@@ -320,7 +320,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+     private static ItemStack callPushMoveEvent(Container destination, ItemStack itemStack, HopperBlockEntity hopper) {
+         final org.bukkit.inventory.Inventory destinationInventory = getInventory(destination);
+         final io.papermc.paper.event.inventory.PaperInventoryMoveItemEvent event = new io.papermc.paper.event.inventory.PaperInventoryMoveItemEvent(
+-            hopper.getOwner(false).getInventory(),
++            getInventory(hopper),
+             org.bukkit.craftbukkit.inventory.CraftItemStack.asBukkitMirror(itemStack),
+             destinationInventory,
+             true
+@@ -438,6 +438,18 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+     }
+ 
+     public static org.bukkit.inventory.Inventory getInventory(final Container container) {
++        // Only attached vanilla blocks have an owner whose inventory can be wrapped directly.
++        if (container.getClass() == BarrelBlockEntity.class || container.getClass() == HopperBlockEntity.class) {
++            BlockEntity target = (BlockEntity) container;
++            Level level = target.getLevel();
++            if (level != null && !target.isRemoved() && !level.isClientSide() && level.hasChunkAt(target.getBlockPos())
++                && target.getBlockState().is(container.getClass() == BarrelBlockEntity.class
++                    ? net.minecraft.world.level.block.Blocks.BARREL : net.minecraft.world.level.block.Blocks.HOPPER)
++                && level.getBlockEntity(target.getBlockPos()) == target) {
++                return new org.bukkit.craftbukkit.inventory.CraftInventory(container);
++            }
++        }
++
+         final org.bukkit.inventory.Inventory sourceInventory;
+         if (container instanceof net.minecraft.world.CompoundContainer compoundContainer) {
+             // Have to special-case large chests as they work oddly
+@@ -602,7 +614,10 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+         ItemStack current = container.getItem(slot);
+         if (canPlaceItemInContainer(container, itemStack, slot, direction)) {
+             boolean success = false;
+-            boolean wasEmpty = container.isEmpty();
++            boolean wasEmpty = container.getClass() == BarrelBlockEntity.class
++                && ((BarrelBlockEntity)container).getLootTable() == null
++                ? false
++                : container.isEmpty();
+             if (current.isEmpty()) {
+                 // Spigot start - SPIGOT-6693, SimpleContainer#setItem
+                 ItemStack leftover = ItemStack.EMPTY; // Paper - Make hoppers respect inventory max stack size
