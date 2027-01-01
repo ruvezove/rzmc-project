@@ -54,6 +54,14 @@ public final class RzmcConfig {
             next.addDefault("settings.world-height.height", 448);
             next.addDefault("settings.world-height.logical-height", 384);
             next.addDefault("settings.world-height.protect-existing-profiles", false);
+            next.addDefault("settings.world-height.migration-preflight.enabled", false);
+            next.addDefault("settings.world-height.migration-preflight.original-world", "");
+            next.addDefault("settings.world-height.migration-preflight.staging-world", "");
+            next.addDefault("settings.world-height.migration-preflight.dimension", "minecraft:overworld");
+            next.addDefault("settings.world-height.migration-preflight.source-min-y", -64);
+            next.addDefault("settings.world-height.migration-preflight.source-height", 384);
+            next.addDefault("settings.world-height.migration-preflight.target-min-y", -64);
+            next.addDefault("settings.world-height.migration-preflight.target-height", 448);
             next.addDefault("settings.worldgen.max-candidate-chunks", 16384);
             next.addDefault(BAD_PACKETS, true);
             next.addDefault(FAST_USE, true);
