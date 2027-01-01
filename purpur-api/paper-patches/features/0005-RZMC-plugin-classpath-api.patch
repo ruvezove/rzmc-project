@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:12:02 +0500
+Subject: [PATCH] RZMC v0.31: Backport plugin classpath API
+
+Upstream: https://github.com/PaperMC/Paper/pull/14580
+
+diff --git a/src/main/java/io/papermc/paper/plugin/loader/PluginClasspathBuilder.java b/src/main/java/io/papermc/paper/plugin/loader/PluginClasspathBuilder.java
+index 88c55654e..0a5c7c779 100644
+--- a/src/main/java/io/papermc/paper/plugin/loader/PluginClasspathBuilder.java
++++ b/src/main/java/io/papermc/paper/plugin/loader/PluginClasspathBuilder.java
+@@ -3,6 +3,7 @@ package io.papermc.paper.plugin.loader;
+ import io.papermc.paper.plugin.bootstrap.PluginProviderContext;
+ import io.papermc.paper.plugin.loader.library.ClassPathLibrary;
+ import io.papermc.paper.plugin.loader.library.LibraryStore;
++import java.nio.file.Path;
+ import org.jetbrains.annotations.ApiStatus;
+ import org.jetbrains.annotations.Contract;
+ 
+@@ -30,6 +31,25 @@ public interface PluginClasspathBuilder {
+     @Contract("_ -> this")
+     PluginClasspathBuilder addLibrary(ClassPathLibrary classPathLibrary);
+ 
++    /**
++     * Adds a jar file to the classpath of the plugin's own classloader.
++     * <p>
++     * Unlike {@link #addLibrary(ClassPathLibrary)}, which provides libraries through a separate classloader,
++     * classes from the given jar are loaded by the same classloader as the classes of the plugin jar. They can
++     * hence access the plugin's classes and are visible to other plugins exactly like the plugin's own classes.
++     * Unlike the classes of the plugin jar, they are not rewritten for compatibility with older API versions.
++     * <p>
++     * The plugin jar is always searched first, followed by the jars added through this method in the order
++     * they were added.
++     *
++     * @param jar the path to the jar file to add
++     * @return self
++     * @throws IllegalArgumentException if the path does not point to an existing regular file
++     */
++    @ApiStatus.Experimental
++    @Contract("_ -> this")
++    PluginClasspathBuilder addToPluginClasspath(Path jar);
++
+     /**
+      * Gets the context of the plugin this classpath is built for.
+      *
+diff --git a/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java b/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java
+index c53cac5cb..f089e2606 100644
+--- a/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java
++++ b/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java
+@@ -11,11 +11,13 @@ import java.lang.reflect.InvocationTargetException;
+ import java.net.MalformedURLException;
+ import java.net.URL;
+ import java.net.URLClassLoader;
++import java.nio.file.Path;
+ import java.security.CodeSigner;
+ import java.security.CodeSource;
+ import java.util.Collection;
+ import java.util.Collections;
+ import java.util.Enumeration;
++import java.util.List;
+ import java.util.Map;
+ import java.util.Set;
+ import java.util.concurrent.ConcurrentHashMap;
+@@ -60,7 +62,15 @@ public final class PluginClassLoader extends URLClassLoader implements io.paperm
+      */
+     @org.jetbrains.annotations.ApiStatus.Internal // Paper
+     public PluginClassLoader(@Nullable final ClassLoader parent, @NotNull final PluginDescriptionFile description, @NotNull final File dataFolder, @NotNull final File file, @Nullable ClassLoader libraryLoader, JarFile jarFile, io.papermc.paper.plugin.provider.entrypoint.DependencyContext dependencyContext) throws IOException, InvalidPluginException, MalformedURLException { // Paper - use JarFile provided by SpigotPluginProvider
+-        super(file.getName(), new URL[] {file.toURI().toURL()}, parent);
++        this(parent, description, dataFolder, file, libraryLoader, jarFile, dependencyContext, List.of());
++    }
++
++    /**
++     * @hidden
++     */
++    @org.jetbrains.annotations.ApiStatus.Internal
++    public PluginClassLoader(@Nullable final ClassLoader parent, @NotNull final PluginDescriptionFile description, @NotNull final File dataFolder, @NotNull final File file, @Nullable ClassLoader libraryLoader, JarFile jarFile, io.papermc.paper.plugin.provider.entrypoint.DependencyContext dependencyContext, @NotNull List<Path> pluginClasspath) throws IOException, InvalidPluginException, MalformedURLException {
++        super(file.getName(), classpathUrls(file, pluginClasspath), parent);
+         this.loader = null; // Paper - pass null into loader field
+ 
+         this.description = description;
+@@ -118,6 +128,15 @@ public final class PluginClassLoader extends URLClassLoader implements io.paperm
+         }
+     }
+ 
++    private static URL[] classpathUrls(File file, List<Path> pluginClasspath) throws MalformedURLException {
++        URL[] urls = new URL[pluginClasspath.size() + 1];
++        urls[0] = file.toURI().toURL();
++        for (int i = 0; i < pluginClasspath.size(); i++) {
++            urls[i + 1] = pluginClasspath.get(i).toUri().toURL();
++        }
++        return urls;
++    }
++
+     @Override
+     public URL getResource(String name) {
+         // Paper start

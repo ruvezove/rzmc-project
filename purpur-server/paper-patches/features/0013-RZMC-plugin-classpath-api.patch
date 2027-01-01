@@ -1,0 +1,193 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:12:02 +0500
+Subject: [PATCH] RZMC v0.31: Backport plugin classpath API
+
+Upstream: https://github.com/PaperMC/Paper/pull/14580
+
+diff --git a/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperPluginClassLoader.java b/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperPluginClassLoader.java
+index 18401ede9..467ce8d97 100644
+--- a/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperPluginClassLoader.java
++++ b/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperPluginClassLoader.java
+@@ -48,8 +48,8 @@ public class PaperPluginClassLoader extends PaperSimplePluginClassLoader impleme
+     @Nullable
+     private PluginClassLoaderGroup group;
+ 
+-    public PaperPluginClassLoader(Logger logger, Path source, JarFile file, PaperPluginMeta configuration, ClassLoader parentLoader, URLClassLoader libraryLoader) throws IOException {
+-        super(source, file, configuration, parentLoader);
++    public PaperPluginClassLoader(Logger logger, Path source, JarFile file, PaperPluginMeta configuration, ClassLoader parentLoader, URLClassLoader libraryLoader, List<Path> pluginClasspath) throws IOException {
++        super(source, file, configuration, parentLoader, pluginClasspath);
+         this.libraryLoader = libraryLoader;
+ 
+         this.logger = logger;
+diff --git a/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperSimplePluginClassLoader.java b/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperSimplePluginClassLoader.java
+index d97f63347..bcc0b5ad0 100644
+--- a/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperSimplePluginClassLoader.java
++++ b/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperSimplePluginClassLoader.java
+@@ -12,6 +12,7 @@ import java.nio.file.Path;
+ import java.security.CodeSigner;
+ import java.security.CodeSource;
+ import java.util.Enumeration;
++import java.util.List;
+ import java.util.Objects;
+ import java.util.jar.JarEntry;
+ import java.util.jar.JarFile;
+@@ -34,7 +35,11 @@ public class PaperSimplePluginClassLoader extends URLClassLoader {
+     protected final JarFile jar;
+ 
+     public PaperSimplePluginClassLoader(Path source, JarFile file, PluginMeta configuration, ClassLoader parentLoader) throws IOException {
+-        super(source.getFileName().toString(), new URL[]{source.toUri().toURL()}, parentLoader);
++        this(source, file, configuration, parentLoader, List.of());
++    }
++
++    public PaperSimplePluginClassLoader(Path source, JarFile file, PluginMeta configuration, ClassLoader parentLoader, List<Path> pluginClasspath) throws IOException {
++        super(source.getFileName().toString(), classpathUrls(source, pluginClasspath), parentLoader);
+ 
+         this.source = source;
+         this.jarManifest = file.getManifest();
+@@ -43,6 +48,15 @@ public class PaperSimplePluginClassLoader extends URLClassLoader {
+         this.jar = file;
+     }
+ 
++    private static URL[] classpathUrls(Path source, List<Path> pluginClasspath) throws IOException {
++        URL[] urls = new URL[pluginClasspath.size() + 1];
++        urls[0] = source.toUri().toURL();
++        for (int i = 0; i < pluginClasspath.size(); i++) {
++            urls[i + 1] = pluginClasspath.get(i).toUri().toURL();
++        }
++        return urls;
++    }
++
+     @Override
+     public URL getResource(String name) {
+         return this.findResource(name);
+@@ -68,7 +82,8 @@ public class PaperSimplePluginClassLoader extends URLClassLoader {
+             throw new IllegalStateException("The paper plugin classloader for " + pluginName + " has thrown a zip file error.", zipFileClosed);
+         }
+         if (entry == null) {
+-            throw new ClassNotFoundException(name);
++            // Not in the plugin jar, look through the rest of the plugin classpath
++            return super.findClass(name);
+         }
+ 
+         // See URLClassLoader#defineClass(String, Resource)
+diff --git a/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java b/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java
+index 4bef544df..afa64777d 100644
+--- a/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java
++++ b/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java
+@@ -1,5 +1,6 @@
+ package io.papermc.paper.plugin.loader;
+ 
++import com.google.common.base.Preconditions;
+ import io.papermc.paper.plugin.bootstrap.PluginProviderContext;
+ import io.papermc.paper.plugin.entrypoint.classloader.PaperPluginClassLoader;
+ import io.papermc.paper.plugin.loader.library.ClassPathLibrary;
+@@ -9,6 +10,7 @@ import java.io.IOException;
+ import java.net.MalformedURLException;
+ import java.net.URL;
+ import java.net.URLClassLoader;
++import java.nio.file.Files;
+ import java.nio.file.Path;
+ import java.util.ArrayList;
+ import java.util.List;
+@@ -19,6 +21,7 @@ import org.jetbrains.annotations.NotNull;
+ public class PaperClasspathBuilder implements PluginClasspathBuilder {
+ 
+     private final List<ClassPathLibrary> libraries = new ArrayList<>();
++    private final List<Path> pluginClasspath = new ArrayList<>();
+ 
+     private final PluginProviderContext context;
+ 
+@@ -37,6 +40,14 @@ public class PaperClasspathBuilder implements PluginClasspathBuilder {
+         return this;
+     }
+ 
++    @Override
++    public @NotNull PluginClasspathBuilder addToPluginClasspath(@NotNull Path jar) {
++        Preconditions.checkArgument(jar != null, "jar cannot be null");
++        Preconditions.checkArgument(Files.isRegularFile(jar), "Could not find jar file at %s", jar);
++        this.pluginClasspath.add(jar);
++        return this;
++    }
++
+     public PaperPluginClassLoader buildClassLoader(Logger logger, Path source, JarFile jarFile, PaperPluginMeta configuration) {
+         List<Path> paths = this.buildLibraryPaths();
+         URL[] urls = new URL[paths.size()];
+@@ -51,12 +62,16 @@ public class PaperClasspathBuilder implements PluginClasspathBuilder {
+ 
+         try {
+             final URLClassLoader libraryLoader = new URLClassLoader(urls, this.getClass().getClassLoader());
+-            return new PaperPluginClassLoader(logger, source, jarFile, configuration, this.getClass().getClassLoader(), libraryLoader);
++            return new PaperPluginClassLoader(logger, source, jarFile, configuration, this.getClass().getClassLoader(), libraryLoader, this.getPluginClasspath());
+         } catch (IOException exception) {
+             throw new RuntimeException(exception);
+         }
+     }
+ 
++    public List<Path> getPluginClasspath() {
++        return List.copyOf(this.pluginClasspath);
++    }
++
+     public List<Path> buildLibraryPaths() {
+         PaperLibraryStore paperLibraryStore = new PaperLibraryStore();
+         for (ClassPathLibrary library : this.libraries) {
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProvider.java b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProvider.java
+index 0fd1040ed..b81826e55 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProvider.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProvider.java
+@@ -41,16 +41,18 @@ public class SpigotPluginProvider implements PluginProvider<JavaPlugin>, Provide
+     private final JarFile jarFile;
+     private final Logger logger;
+     private final List<Path> paperLibraryPaths;
++    private final List<Path> pluginClasspath;
+     private final ComponentLogger componentLogger;
+     private ProviderStatus status;
+     private DependencyContext dependencyContext;
+ 
+-    SpigotPluginProvider(Path path, JarFile file, PluginDescriptionFile description, List<Path> paperLibraryPaths) {
++    SpigotPluginProvider(Path path, JarFile file, PluginDescriptionFile description, List<Path> paperLibraryPaths, List<Path> pluginClasspath) {
+         this.path = path;
+         this.jarFile = file;
+         this.description = description;
+         this.logger = PaperPluginLogger.getLogger(description);
+         this.paperLibraryPaths = paperLibraryPaths;
++        this.pluginClasspath = pluginClasspath;
+         this.componentLogger = ComponentLogger.logger(this.logger.getName());
+     }
+ 
+@@ -122,7 +124,7 @@ public class SpigotPluginProvider implements PluginProvider<JavaPlugin>, Provide
+ 
+             final PluginClassLoader loader;
+             try {
+-                loader = new PluginClassLoader(this.getClass().getClassLoader(), this.description, dataFolder, this.path.toFile(), LIBRARY_LOADER.createLoader(this.description, this.paperLibraryPaths), this.jarFile, this.dependencyContext); // Paper
++                loader = new PluginClassLoader(this.getClass().getClassLoader(), this.description, dataFolder, this.path.toFile(), LIBRARY_LOADER.createLoader(this.description, this.paperLibraryPaths), this.jarFile, this.dependencyContext, this.pluginClasspath); // Paper
+             } catch (InvalidPluginException ex) {
+                 throw ex;
+             } catch (Throwable ex) {
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java
+index 5c40c3d0e..7ca60b1f8 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java
+@@ -37,6 +37,7 @@ class SpigotPluginProviderFactory implements PluginTypeFactory<SpigotPluginProvi
+         }
+ 
+         final List<Path> paperLibraryPaths;
++        final List<Path> pluginClasspath;
+         if (configuration.getPaperPluginLoader() != null) {
+             final Logger logger = PaperPluginLogger.getLogger(configuration);
+             PaperClasspathBuilder builder = new PaperClasspathBuilder(PluginProviderContextImpl.create(
+@@ -53,11 +54,13 @@ class SpigotPluginProviderFactory implements PluginTypeFactory<SpigotPluginProvi
+             }
+ 
+             paperLibraryPaths = builder.buildLibraryPaths();
++            pluginClasspath = builder.getPluginClasspath();
+         } else {
+             paperLibraryPaths = null;
++            pluginClasspath = List.of();
+         }
+ 
+-        return new SpigotPluginProvider(source, file, configuration, paperLibraryPaths);
++        return new SpigotPluginProvider(source, file, configuration, paperLibraryPaths, pluginClasspath);
+     }
+ 
+     @Override
