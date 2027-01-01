@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:36:00 +0500
+Subject: [PATCH] RZMC v0.86: Correct bounded sugar cane growth interaction
+
+Port from the previous RZMC source tree; original patches: 0439-RZMC-Astra-N003.patch
+
+diff --git a/net/minecraft/world/item/BoneMealItem.java b/net/minecraft/world/item/BoneMealItem.java
+index 12c63bb..e01459c 100644
+--- a/net/minecraft/world/item/BoneMealItem.java
++++ b/net/minecraft/world/item/BoneMealItem.java
+@@ -70,6 +70,13 @@ public class BoneMealItem extends Item {
+ 
+     public static boolean growCrop(final ItemStack itemStack, final Level level, final BlockPos pos) {
+         BlockState state = level.getBlockState(pos);
++        if (level instanceof ServerLevel serverLevel && state.getBlock() == Blocks.SUGAR_CANE) {
++            if (!((net.minecraft.world.level.block.SugarCaneBlock) Blocks.SUGAR_CANE).tryApplyBonemeal(serverLevel, pos, state)) {
++                return false;
++            }
++            itemStack.shrink(1);
++            return true;
++        }
+         if (state.getBlock() instanceof BonemealableBlock block && block.isValidBonemealTarget(level, pos, state, BonemealSource.INTERACTION)) {
+             if (level instanceof ServerLevel serverLevel) {
+                 if (block.isBonemealSuccess(level, level.getRandom(), pos, state, BonemealSource.INTERACTION)) {
+diff --git a/net/minecraft/world/level/block/SugarCaneBlock.java b/net/minecraft/world/level/block/SugarCaneBlock.java
+index d89d45a..f6e6943 100644
+--- a/net/minecraft/world/level/block/SugarCaneBlock.java
++++ b/net/minecraft/world/level/block/SugarCaneBlock.java
+@@ -110,14 +110,31 @@ public class SugarCaneBlock extends Block implements BonemealableBlock { // Purp
+     // Purpur start - bonemealable sugarcane
+     @Override
+     public boolean isValidBonemealTarget(final net.minecraft.world.level.LevelReader level, final net.minecraft.core.BlockPos pos, final net.minecraft.world.level.block.state.BlockState state, final BonemealSource source) {
+-        if (!((net.minecraft.world.level.Level) level).purpurConfig.sugarCanAffectedByBonemeal || !level.isEmptyBlock(pos.above())) return false;
++        return this.remainingGrowth((net.minecraft.world.level.Level) level, pos) > 0;
++    }
+ 
+-        int reedHeight = 0;
+-        while (level.getBlockState(pos.below(reedHeight)).is(this)) {
+-            reedHeight++;
+-        }
++    private int remainingGrowth(final net.minecraft.world.level.Level level, final BlockPos pos) {
++        if (!level.purpurConfig.sugarCanAffectedByBonemeal) return 0;
++        int limit = level.paperConfig().maxGrowthHeight.reeds;
++        if (limit <= 1 || pos.getY() >= level.getMaxY() || !level.isEmptyBlock(pos.above())) return 0;
++
++        int height = 1;
++        while (height < limit && level.getBlockState(pos.below(height)).is(this)) ++height;
++        return Math.min(limit - height, level.getMaxY() - pos.getY());
++    }
+ 
+-        return reedHeight < ((net.minecraft.world.level.Level) level).paperConfig().maxGrowthHeight.reeds;
++    // The ordinary interaction can validate and apply in one call without caching mutable world state.
++    public boolean tryApplyBonemeal(final ServerLevel level, final BlockPos pos, final BlockState state) {
++        int growth = this.remainingGrowth(level, pos);
++        if (growth == 0) return false;
++        BlockState fresh = state.setValue(SugarCaneBlock.AGE, 0);
++        level.setBlockAndUpdate(pos, fresh);
++        for (int step = 1; step <= growth; ++step) {
++            BlockPos target = pos.above(step);
++            if (!level.isEmptyBlock(target)) break;
++            level.setBlockAndUpdate(target, fresh);
++        }
++        return true;
+     }
+ 
+     @Override
+@@ -127,13 +144,9 @@ public class SugarCaneBlock extends Block implements BonemealableBlock { // Purp
+ 
+     @Override
+     public void performBonemeal(final net.minecraft.server.level.ServerLevel level, final net.minecraft.util.RandomSource random, final net.minecraft.core.BlockPos pos, final net.minecraft.world.level.block.state.BlockState state, final BonemealSource source) {
+-        int reedHeight = 0;
+-        while (level.getBlockState(pos.below(reedHeight)).is(this)) {
+-            reedHeight++;
+-        }
+-        for (int i = 0; i <= level.paperConfig().maxGrowthHeight.reeds - reedHeight; i++) {
+-            level.setBlockAndUpdate(pos.above(i), state.setValue(SugarCaneBlock.AGE, 0));
+-        }
++        // Standalone callers may perform after a separate validation step.
++        BlockState current = level.getBlockState(pos);
++        if (current.is(this)) this.tryApplyBonemeal(level, pos, current);
+     }
+     // Purpur end - bonemealable sugarcane
+ }
