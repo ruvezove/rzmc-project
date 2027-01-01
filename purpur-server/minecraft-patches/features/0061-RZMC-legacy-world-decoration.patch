@@ -1,0 +1,274 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:21:44 +0500
+Subject: [PATCH] RZMC v0.42: Reduce world generation indexing and decoration
+ work
+
+Port from the previous RZMC source tree; original patches: 0036-RZMC-audit-112exact.patch, 0039-RZMC-audit-232.patch, 0040-RZMC-audit-155stable.patch, 0041-RZMC-audit-156.patch, 0044-RZMC-audit-010.patch
+
+diff --git a/net/minecraft/util/StaticCache2D.java b/net/minecraft/util/StaticCache2D.java
+index 7e1b310..ae02157 100644
+--- a/net/minecraft/util/StaticCache2D.java
++++ b/net/minecraft/util/StaticCache2D.java
+@@ -18,12 +18,16 @@ public class StaticCache2D<T> {
+         return new StaticCache2D<>(minX, minZ, size, size, initializer);
+     }
+ 
+-    private StaticCache2D(final int minX, final int minZ, final int sizeX, final int sizeZ, final StaticCache2D.Initializer<T> initializer) {
++    private StaticCache2D(final int minX, final int minZ, final int sizeX, final int sizeZ) {
+         this.minX = minX;
+         this.minZ = minZ;
+         this.sizeX = sizeX;
+         this.sizeZ = sizeZ;
+         this.cache = new Object[this.sizeX * this.sizeZ];
++    }
++
++    private StaticCache2D(final int minX, final int minZ, final int sizeX, final int sizeZ, final StaticCache2D.Initializer<T> initializer) {
++        this(minX, minZ, sizeX, sizeZ);
+ 
+         for (int x = minX; x < minX + sizeX; x++) {
+             for (int z = minZ; z < minZ + sizeZ; z++) {
+@@ -33,7 +37,21 @@ public class StaticCache2D<T> {
+     }
+ 
+     public <U> StaticCache2D<U> map(final StaticCache2D.MappingFunction<T, U> function) {
+-        return new StaticCache2D(this.minX, this.minZ, this.sizeX, this.sizeZ, (x, z) -> (T)function.apply(this.get(x, z), x, z));
++        if (this.getClass() != StaticCache2D.class || this.sizeX <= 0 || this.sizeZ <= 0
++            || (long) this.sizeX * this.sizeZ != this.cache.length
++            || this.minX > Integer.MAX_VALUE - this.sizeX || this.minZ > Integer.MAX_VALUE - this.sizeZ) {
++            return new StaticCache2D(this.minX, this.minZ, this.sizeX, this.sizeZ, (x, z) -> (T)function.apply(this.get(x, z), x, z));
++        }
++
++        StaticCache2D<U> mapped = new StaticCache2D<>(this.minX, this.minZ, this.sizeX, this.sizeZ);
++        int index = 0;
++        for (int x = this.minX; x < this.minX + this.sizeX; x++) {
++            for (int z = this.minZ; z < this.minZ + this.sizeZ; z++) {
++                mapped.cache[index] = function.apply((T)this.cache[index], x, z);
++                index++;
++            }
++        }
++        return mapped;
+     }
+ 
+     public void forEach(final Consumer<T> consumer) {
+diff --git a/net/minecraft/world/level/biome/BiomeManager.java b/net/minecraft/world/level/biome/BiomeManager.java
+index 65ac39f..8af11fc 100644
+--- a/net/minecraft/world/level/biome/BiomeManager.java
++++ b/net/minecraft/world/level/biome/BiomeManager.java
+@@ -45,20 +45,21 @@ public class BiomeManager {
+         int minI = 0;
+         double minFiddledDistance = Double.POSITIVE_INFINITY;
+ 
+-        for (int i = 0; i < 8; i++) {
+-            boolean xEven = (i & 4) == 0;
+-            boolean yEven = (i & 2) == 0;
+-            boolean zEven = (i & 1) == 0;
+-            int cornerX = xEven ? parentX : parentX + 1;
+-            int cornerY = yEven ? parentY : parentY + 1;
+-            int cornerZ = zEven ? parentZ : parentZ + 1;
+-            double distanceX = xEven ? fractX : fractX - 1.0;
+-            double distanceY = yEven ? fractY : fractY - 1.0;
+-            double distanceZ = zEven ? fractZ : fractZ - 1.0;
+-            double next = getFiddledDistance(this.biomeZoomSeed, cornerX, cornerY, cornerZ, distanceX, distanceY, distanceZ);
+-            if (minFiddledDistance > next) {
+-                minI = i;
+-                minFiddledDistance = next;
++        // Adjacent corners share a prefix of the coordinate mix. Keep XYZ order for ties.
++        for (int dx = 0; dx < 2; dx++) {
++            int cornerX = parentX + dx;
++            long prefixX = LinearCongruentialGenerator.next(this.biomeZoomSeed, cornerX);
++            for (int dy = 0; dy < 2; dy++) {
++                int cornerY = parentY + dy;
++                long prefixXY = LinearCongruentialGenerator.next(prefixX, cornerY);
++                for (int dz = 0; dz < 2; dz++) {
++                    double next = getFiddledDistance(this.biomeZoomSeed, prefixXY, cornerX, cornerY, parentZ + dz,
++                        fractX - dx, fractY - dy, fractZ - dz);
++                    if (minFiddledDistance > next) {
++                        minI = (dx << 2) | (dy << 1) | dz;
++                        minFiddledDistance = next;
++                    }
++                }
+             }
+         }
+ 
+@@ -87,12 +88,9 @@ public class BiomeManager {
+     }
+ 
+     private static double getFiddledDistance(
+-        final long seed, final int xRandom, final int yRandom, final int zRandom, final double distanceX, final double distanceY, final double distanceZ
++        final long seed, final long prefixXY, final int xRandom, final int yRandom, final int zRandom, final double distanceX, final double distanceY, final double distanceZ
+     ) {
+-        long rval = seed;
+-        rval = LinearCongruentialGenerator.next(rval, xRandom);
+-        rval = LinearCongruentialGenerator.next(rval, yRandom);
+-        rval = LinearCongruentialGenerator.next(rval, zRandom);
++        long rval = LinearCongruentialGenerator.next(prefixXY, zRandom);
+         rval = LinearCongruentialGenerator.next(rval, xRandom);
+         rval = LinearCongruentialGenerator.next(rval, yRandom);
+         rval = LinearCongruentialGenerator.next(rval, zRandom);
+diff --git a/net/minecraft/world/level/biome/FeatureSorter.java b/net/minecraft/world/level/biome/FeatureSorter.java
+index 132cf1d..5f985c7 100644
+--- a/net/minecraft/world/level/biome/FeatureSorter.java
++++ b/net/minecraft/world/level/biome/FeatureSorter.java
+@@ -100,13 +100,33 @@ public class FeatureSorter {
+         Collections.reverse(sortedFeatures);
+         Builder<FeatureSorter.StepFeatureData> features = ImmutableList.builder();
+ 
+-        for (int step = 0; step < maxStep; step++) {
+-            int finalStep = step;
+-            List<PlacedFeature> featuresInStep = sortedFeatures.stream()
+-                .filter(p -> p.step() == finalStep)
+-                .map(FeatureData::feature)
+-                .collect(Collectors.toList());
+-            features.add(new FeatureSorter.StepFeatureData(featuresInStep));
++        // Only use indexed grouping for the measured feature counts after DFS.
++        int featureCount = sortedFeatures.size();
++        if (featureCount == 32 || featureCount == 128 || featureCount == 512) {
++            // Count first so each mutable step list can be allocated once.
++            int[] counts = new int[maxStep];
++            for (FeatureData data : sortedFeatures) {
++                ++counts[data.step()];
++            }
++            List<List<PlacedFeature>> steps = new ArrayList<>(maxStep);
++            for (int count : counts) {
++                steps.add(new ArrayList<>(count));
++            }
++            for (FeatureData data : sortedFeatures) {
++                steps.get(data.step()).add(data.feature());
++            }
++            for (List<PlacedFeature> step : steps) {
++                features.add(new FeatureSorter.StepFeatureData(step));
++            }
++        } else {
++            for (int step = 0; step < maxStep; step++) {
++                int finalStep = step;
++                List<PlacedFeature> featuresInStep = sortedFeatures.stream()
++                    .filter(p -> p.step() == finalStep)
++                    .map(FeatureData::feature)
++                    .collect(Collectors.toList());
++                features.add(new FeatureSorter.StepFeatureData(featuresInStep));
++            }
+         }
+ 
+         return features.build();
+diff --git a/net/minecraft/world/level/chunk/ChunkGenerator.java b/net/minecraft/world/level/chunk/ChunkGenerator.java
+index 3e39ce8..163edd7 100644
+--- a/net/minecraft/world/level/chunk/ChunkGenerator.java
++++ b/net/minecraft/world/level/chunk/ChunkGenerator.java
+@@ -11,7 +11,6 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectArrayMap;
+ import it.unimi.dsi.fastutil.objects.ObjectArraySet;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+-import java.util.Collections;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Optional;
+@@ -21,7 +20,6 @@ import java.util.concurrent.CompletableFuture;
+ import java.util.function.Function;
+ import java.util.function.Predicate;
+ import java.util.function.Supplier;
+-import java.util.stream.Collectors;
+ import net.minecraft.CrashReport;
+ import net.minecraft.CrashReportCategory;
+ import net.minecraft.ReportedException;
+@@ -383,14 +381,61 @@ public abstract class ChunkGenerator {
+         }
+     }
+ 
++    // Common feature indices fit in one word. Other values retain set and sort semantics,
++    // including invalid indices that must still reach the original placement checks.
++    private static final class DecorationFeatureIndices {
++        private long bits;
++        private IntSet other;
++
++        void add(final int index) {
++            if (index >= 0 && index < Long.SIZE) {
++                this.bits |= 1L << index;
++            } else {
++                if (this.other == null) {
++                    this.other = new IntArraySet();
++                }
++                this.other.add(index);
++            }
++        }
++
++        int[] sorted() {
++            int count = this.other == null ? 0 : this.other.size();
++            int size = count + Long.bitCount(this.bits);
++            if (size == 0) {
++                return it.unimi.dsi.fastutil.ints.IntArrays.EMPTY_ARRAY;
++            }
++
++            int[] result = new int[size];
++            if (this.other != null) {
++                this.other.toArray(result);
++            }
++            for (long remaining = this.bits; remaining != 0; remaining &= remaining - 1) {
++                result[count++] = Long.numberOfTrailingZeros(remaining);
++            }
++            if (this.other != null) {
++                Arrays.sort(result);
++            }
++            return result;
++        }
++    }
++
+     public void addVanillaDecorations(final WorldGenLevel level, final ChunkAccess chunk, final StructureManager structureManager) { // CraftBukkit - rename
+         ChunkPos centerPos = chunk.getPos();
+         if (!SharedConstants.debugVoidTerrain(centerPos)) {
+             SectionPos sectionPos = SectionPos.of(centerPos, level.getMinSectionY());
+             BlockPos origin = sectionPos.origin();
+             Registry<Structure> structuresRegistry = level.registryAccess().lookupOrThrow(Registries.STRUCTURE);
+-            Map<Integer, List<Structure>> structuresByStep = structuresRegistry.stream()
+-                .collect(Collectors.groupingBy(structure -> structure.step().ordinal()));
++            // The table belongs to this decoration pass, including its registry snapshot and order.
++            @SuppressWarnings("unchecked")
++            List<Structure>[] structuresByStep = (List<Structure>[]) new List<?>[GenerationStep.Decoration.values().length];
++            structuresRegistry.stream().forEachOrdered(structure -> {
++                int step = structure.step().ordinal();
++                List<Structure> group = structuresByStep[step];
++                if (group == null) {
++                    structuresByStep[step] = group = new ArrayList<>();
++                }
++                group.add(structure);
++            });
+             List<FeatureSorter.StepFeatureData> featureList = this.featuresPerStep.get();
+             WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(RandomSupport.generateUniqueSeed()));
+             long decorationSeed = random.setDecorationSeed(level.getSeed(), origin.getX(), origin.getZ());
+@@ -418,12 +463,12 @@ public abstract class ChunkGenerator {
+ 
+             try {
+                 Registry<PlacedFeature> featureRegistry = level.registryAccess().lookupOrThrow(Registries.PLACED_FEATURE);
+-                int generationSteps = Math.max(GenerationStep.Decoration.values().length, featureStepCount);
++                int generationSteps = Math.max(structuresByStep.length, featureStepCount);
+ 
+                 for (int stepIndex = 0; stepIndex < generationSteps; stepIndex++) {
+                     int index = 0;
+-                    if (structureManager.shouldGenerateStructures()) {
+-                        for (Structure structure : structuresByStep.getOrDefault(stepIndex, Collections.emptyList())) {
++                    if (structureManager.shouldGenerateStructures() && stepIndex < structuresByStep.length && structuresByStep[stepIndex] != null) {
++                        for (Structure structure : structuresByStep[stepIndex]) {
+                             random.setFeatureSeed(decorationSeed, index, stepIndex);
+                             Supplier<String> currentlyGenerating = () -> structuresRegistry.getResourceKey(structure)
+                                 .map(Object::toString)
+@@ -444,7 +489,7 @@ public abstract class ChunkGenerator {
+                     }
+ 
+                     if (stepIndex < featureStepCount) {
+-                        IntSet possibleFeaturesThisStep = new IntArraySet();
++                        DecorationFeatureIndices possibleFeaturesThisStep = new DecorationFeatureIndices();
+ 
+                         for (Holder<Biome> biome : possibleBiomes) {
+                             List<HolderSet<PlacedFeature>> featuresInBiome = this.generationSettingsGetter.apply(biome).features();
+@@ -457,9 +502,8 @@ public abstract class ChunkGenerator {
+                             }
+                         }
+ 
+-                        int numberOfFeaturesInStep = possibleFeaturesThisStep.size();
+-                        int[] indexArray = possibleFeaturesThisStep.toIntArray();
+-                        Arrays.sort(indexArray);
++                        int[] indexArray = possibleFeaturesThisStep.sorted();
++                        int numberOfFeaturesInStep = indexArray.length;
+                         FeatureSorter.StepFeatureData stepFeatureData = featureList.get(stepIndex);
+ 
+                         for (int featureIndex = 0; featureIndex < numberOfFeaturesInStep; featureIndex++) {
