@@ -37,6 +37,13 @@ public class CompassTask extends BossBarTask {
                         }
                     }
                 });
+            } else if (hasSubscribers()) {
+                // A world change does not remove the player's automatic compass bar.
+                level.players().forEach(player -> {
+                    if (!player.compassBar() && hasPlayer(player.getUUID())) {
+                        removePlayer(player.getBukkitEntity());
+                    }
+                });
             }
         });
 

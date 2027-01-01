@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:34:16 +0500
+Subject: [PATCH] RZMC v0.83: Optimize heap chart and compass world lifecycle
+
+Port from the previous RZMC source tree; original patches: 0429-RZMC-Astra-N075.patch
+
+diff --git a/net/minecraft/server/gui/StatsComponent.java b/net/minecraft/server/gui/StatsComponent.java
+index d1477fb..85460b2 100644
+--- a/net/minecraft/server/gui/StatsComponent.java
++++ b/net/minecraft/server/gui/StatsComponent.java
+@@ -31,7 +31,9 @@ public class StatsComponent extends JComponent {
+     }
+ 
+     private void tick() {
+-        long usedRam = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
++        Runtime runtime = Runtime.getRuntime();
++        long usedRam = runtime.totalMemory() - runtime.freeMemory();
++        int usedPercent = (int) (usedRam * 100L / runtime.maxMemory());
+         // Paper start - Improve ServerGUI
+         double[] tps = org.bukkit.Bukkit.getTPS();
+         String[] tpsAvg = new String[tps.length];
+@@ -42,12 +44,12 @@ public class StatsComponent extends JComponent {
+         this.msgs[0] = "Memory use: "
+             + usedRam / 1024L / 1024L
+             + " mb ("
+-            + Runtime.getRuntime().freeMemory() * 100L / Runtime.getRuntime().maxMemory()
+-            + "% free)";
++            + (100 - usedPercent)
++            + "% of max heap available)";
+         this.msgs[1] = "Avg tick: " + DECIMAL_FORMAT.format((double)this.server.getAverageTickTimeNanos() / TimeUtil.NANOSECONDS_PER_MILLISECOND) + " ms";
+         this.msgs[2] = "TPS from last 5s, 1m, 5m, 15m: " + String.join(", ", tpsAvg); // Purpur - Add 5 second tps average in /tps
+         // Paper end - Improve ServerGUI
+-        this.values[this.vp++ & 0xFF] = (int)(usedRam * 100L / Runtime.getRuntime().maxMemory());
++        this.values[this.vp++ & 0xFF] = usedPercent;
+         this.repaint();
+     }
+ 
