@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:31:36 +0500
+Subject: [PATCH] RZMC v0.76: Restore jukebox armor instrument and potion
+ metadata
+
+Port from the previous RZMC source tree; original patches: 0411-RZMC-Astra-W159.patch, 0412-RZMC-Astra-W174.patch, 0413-RZMC-Astra-W175.patch
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftJukebox.java b/src/main/java/org/bukkit/craftbukkit/block/CraftJukebox.java
+index 70bbb20f5..2e15ea5cf 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftJukebox.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftJukebox.java
+@@ -16,6 +16,8 @@ import org.bukkit.inventory.JukeboxInventory;
+ 
+ public class CraftJukebox extends CraftBlockEntityState<JukeboxBlockEntity> implements Jukebox {
+ 
++    private boolean recordSet;
++
+     public CraftJukebox(World world, JukeboxBlockEntity blockEntity, boolean useSnapshot) {
+         super(world, blockEntity, useSnapshot);
+     }
+@@ -40,14 +42,37 @@ public class CraftJukebox extends CraftBlockEntityState<JukeboxBlockEntity> impl
+ 
+     @Override
+     public boolean update(boolean force, boolean applyPhysics) {
+-        boolean result = super.update(force, applyPhysics);
++        JukeboxBlockEntity snapshot = this.getSnapshot();
++        JukeboxBlockEntity unchanged = !this.recordSet && this.isPlaced()
++            && this.getBlockEntityFromWorld() instanceof JukeboxBlockEntity current
++            && ItemStack.matches(current.getTheItem(), snapshot.getTheItem()) ? current : null;
++
++        // A detached snapshot may contain an old playhead. Omit it while copying
++        // metadata for the same item. The live player keeps its own position.
++        var player = snapshot.getSongPlayer();
++        var savedSong = player.song;
++        boolean omitPosition = unchanged != null && unchanged != snapshot;
++        if (omitPosition) {
++            player.song = null;
++        }
++        boolean result;
++        try {
++            result = super.update(force, applyPhysics);
++        } finally {
++            if (omitPosition) {
++                player.song = savedSong;
++            }
++        }
+ 
+         if (result && this.isPlaced() && this.getType() == Material.JUKEBOX) {
+             this.getWorldHandle().setBlockAndUpdate(this.getPosition(), this.block);
+ 
+             BlockEntity blockEntity = this.getBlockEntityFromWorld();
+             if (blockEntity instanceof JukeboxBlockEntity jukebox) {
+-                jukebox.setTheItem(jukebox.getTheItem());
++                if (jukebox != unchanged) {
++                    jukebox.setTheItem(jukebox.getTheItem());
++                }
++                this.recordSet = false;
+             }
+         }
+ 
+@@ -86,6 +111,7 @@ public class CraftJukebox extends CraftBlockEntityState<JukeboxBlockEntity> impl
+         JukeboxBlockEntity snapshot = this.getSnapshot();
+         snapshot.setSongItemWithoutPlaying(nms, snapshot.getSongPlayer().getTicksSinceSongStarted());
+ 
++        this.recordSet = true;
+         this.block = this.block.trySetValue(JukeboxBlock.HAS_RECORD, !nms.isEmpty());
+     }
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/inventory/CraftMetaLeatherArmor.java b/src/main/java/org/bukkit/craftbukkit/inventory/CraftMetaLeatherArmor.java
+index ee7bbe1b0..181eeab3d 100644
+--- a/src/main/java/org/bukkit/craftbukkit/inventory/CraftMetaLeatherArmor.java
++++ b/src/main/java/org/bukkit/craftbukkit/inventory/CraftMetaLeatherArmor.java
+@@ -127,7 +127,7 @@ public class CraftMetaLeatherArmor extends CraftMetaItem implements LeatherArmor
+     }
+ 
+     static boolean hasColor(LeatherArmorMeta meta) {
+-        return !DEFAULT_LEATHER_COLOR.equals(meta.getColor());
++        return meta.isDyed();
+     }
+ 
+     static void serialize(LeatherArmorMeta meta, Builder<String, Object> builder) {
+diff --git a/src/main/java/org/bukkit/craftbukkit/inventory/CraftMetaMusicInstrument.java b/src/main/java/org/bukkit/craftbukkit/inventory/CraftMetaMusicInstrument.java
+index 71aa199b2..4e8868a34 100644
+--- a/src/main/java/org/bukkit/craftbukkit/inventory/CraftMetaMusicInstrument.java
++++ b/src/main/java/org/bukkit/craftbukkit/inventory/CraftMetaMusicInstrument.java
+@@ -2,6 +2,7 @@ package org.bukkit.craftbukkit.inventory;
+ 
+ import com.google.common.collect.ImmutableMap;
+ import java.util.Map;
++import java.util.Objects;
+ import net.minecraft.core.component.DataComponentPatch;
+ import net.minecraft.core.component.DataComponents;
+ import net.minecraft.world.item.component.InstrumentComponent;
+@@ -56,7 +57,7 @@ public class CraftMetaMusicInstrument extends CraftMetaItem implements MusicInst
+             return false;
+         }
+         if (meta instanceof final CraftMetaMusicInstrument other) {
+-            return this.instrument == other.instrument;
++            return Objects.equals(this.instrument, other.instrument);
+         }
+         return true;
+     }

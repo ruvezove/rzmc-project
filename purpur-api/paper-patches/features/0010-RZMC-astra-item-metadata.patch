@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 16:31:36 +0500
+Subject: [PATCH] RZMC v0.76: Restore jukebox armor instrument and potion
+ metadata
+
+Port from the previous RZMC source tree; original patches: 0414-RZMC-Astra-W161.patch
+
+diff --git a/src/main/java/org/bukkit/potion/PotionEffect.java b/src/main/java/org/bukkit/potion/PotionEffect.java
+index 41cc005ac..9b327d285 100644
+--- a/src/main/java/org/bukkit/potion/PotionEffect.java
++++ b/src/main/java/org/bukkit/potion/PotionEffect.java
+@@ -179,7 +179,7 @@ public class PotionEffect implements ConfigurationSerializable {
+      */
+     @NotNull
+     public PotionEffect withAmbient(boolean ambient) {
+-        return new PotionEffect(this.type, duration, amplifier, ambient, particles, icon);
++        return new PotionEffect(this.type, duration, amplifier, ambient, particles, icon, this.hiddenEffect);
+     }
+ 
+     /**
+@@ -191,7 +191,7 @@ public class PotionEffect implements ConfigurationSerializable {
+      */
+     @NotNull
+     public PotionEffect withParticles(boolean particles) {
+-        return new PotionEffect(this.type, duration, amplifier, ambient, particles, icon);
++        return new PotionEffect(this.type, duration, amplifier, ambient, particles, icon, this.hiddenEffect);
+     }
+ 
+     /**
+@@ -203,7 +203,7 @@ public class PotionEffect implements ConfigurationSerializable {
+      */
+     @NotNull
+     public PotionEffect withIcon(boolean icon) {
+-        return new PotionEffect(this.type, duration, amplifier, ambient, particles, icon);
++        return new PotionEffect(this.type, duration, amplifier, ambient, particles, icon, this.hiddenEffect);
+     }
+ 
+     /**
