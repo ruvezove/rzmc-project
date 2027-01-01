@@ -57,6 +57,14 @@ public final class RzmcConfig {
             next.addDefault("settings.world-height.min-y", -64);
             next.addDefault("settings.world-height.height", 448);
             next.addDefault("settings.world-height.logical-height", 384);
+            next.addDefault("settings.world-height.nether.enabled", false);
+            next.addDefault("settings.world-height.nether.min-y", 0);
+            next.addDefault("settings.world-height.nether.height", 256);
+            next.addDefault("settings.world-height.nether.logical-height", 128);
+            next.addDefault("settings.world-height.end.enabled", false);
+            next.addDefault("settings.world-height.end.min-y", 0);
+            next.addDefault("settings.world-height.end.height", 256);
+            next.addDefault("settings.world-height.end.logical-height", 256);
             next.addDefault("settings.world-height.protect-existing-profiles", false);
             next.addDefault("settings.world-height.migration-preflight.enabled", false);
             next.addDefault("settings.world-height.migration-preflight.apply-expansion", false);
