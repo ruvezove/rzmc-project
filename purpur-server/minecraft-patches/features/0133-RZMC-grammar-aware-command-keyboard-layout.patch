@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 20:29:10 +0500
+Subject: [PATCH] RZMC: Resolve command keyboard layout against native grammar
+
+
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index 308c735..ac5d6b0 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -593,7 +593,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+             // Paper end - Perf: use proper queue
+             // CraftBukkit start - ServerCommand for preprocessing
+             String correctedCommand = org.purpurmc.purpur.command.CommandKeyboardLayout.correct(input.msg,
+-                label -> this.getCommands().getDispatcher().getRoot().getChild(label) != null);
++                this.getCommands().getDispatcher(), input.source);
+             org.bukkit.event.server.ServerCommandEvent event = new org.bukkit.event.server.ServerCommandEvent(this.console, correctedCommand);
+             this.server.getPluginManager().callEvent(event);
+             if (event.isCancelled()) continue;
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 33ef7ab..5fbd50c 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2580,7 +2580,7 @@ public class ServerGamePacketListenerImpl
+     // CraftBukkit start
+     private void performUnsignedChatCommand(String command) {
+         command = org.purpurmc.purpur.command.CommandKeyboardLayout.correct(command,
+-            label -> this.server.getCommands().getDispatcher().getRoot().getChild(label) != null);
++            this.server.getCommands().getDispatcher(), this.player.createCommandSourceStack());
+         String prefixedCommand = "/" + command;
+         if (org.spigotmc.SpigotConfig.logCommands) { // Paper - Add missing SpigotConfig logCommands check
+             LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), prefixedCommand);
+diff --git a/net/minecraft/world/level/BaseCommandBlock.java b/net/minecraft/world/level/BaseCommandBlock.java
+index 5ef5bd9..d33a7dd 100644
+--- a/net/minecraft/world/level/BaseCommandBlock.java
++++ b/net/minecraft/world/level/BaseCommandBlock.java
+@@ -115,7 +115,7 @@ public abstract class BaseCommandBlock {
+                     });
+                     // Paper start - ServerCommandEvent
+                     String correctedCommand = org.purpurmc.purpur.command.CommandKeyboardLayout.correct(net.minecraft.commands.Commands.trimOptionalPrefix(this.command),
+-                        label -> level.getServer().getCommands().getDispatcher().getRoot().getChild(label) != null);
++                        level.getServer().getCommands().getDispatcher(), commandSourceStack);
+                     org.bukkit.event.server.ServerCommandEvent event = new org.bukkit.event.server.ServerCommandEvent(commandSourceStack.getBukkitSender(), correctedCommand);
+                     if (!event.callEvent()) {
+                         return true;
