@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 02:24:59 +0500
+Subject: [PATCH] RZMC v1.13: Dripstone generation and painting geometry
+
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftPainting.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftPainting.java
+index 4582a36fe..d9057a03b 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftPainting.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftPainting.java
+@@ -33,18 +33,33 @@ public class CraftPainting extends CraftHanging implements Painting {
+     public boolean setArt(Art art, boolean force) {
+         net.minecraft.world.entity.decoration.painting.Painting painting = this.getHandle();
+         Holder<PaintingVariant> oldArt = painting.getVariant();
+-        painting.setVariant(CraftArt.bukkitToMinecraftHolder(art));
+-        painting.setDirection(painting.getDirection());
++        applyVariant(painting, oldArt, CraftArt.bukkitToMinecraftHolder(art));
+         if (!force && !this.getHandle().generation && !painting.survives()) {
+             // Revert painting since it doesn't fit
+-            painting.setVariant(oldArt);
+-            painting.setDirection(painting.getDirection());
++            applyVariant(painting, painting.getVariant(), oldArt);
+             return false;
+         }
+         //this.update(); Paper - Don't resent entity on art update
+         return true;
+     }
+ 
++    private static void applyVariant(
++        net.minecraft.world.entity.decoration.painting.Painting painting, Holder<PaintingVariant> previous, Holder<PaintingVariant> variant
++    ) {
++        if (previous == variant && painting.getClass() == net.minecraft.world.entity.decoration.painting.Painting.class) {
++            painting.setDirection(painting.getDirection());
++            return;
++        }
++        painting.setVariant(variant);
++        // A changed variant already updated the bounding box through its data callback.
++        // Preserve explicit refreshes and the usual yaw normalization.
++        if (painting.getClass() != net.minecraft.world.entity.decoration.painting.Painting.class
++            || painting.getVariant() == previous || painting.getYRot() != painting.getDirection().get2DDataValue() * 90
++            || painting.yRotO != painting.getYRot()) {
++            painting.setDirection(painting.getDirection());
++        }
++    }
++
+     @Override
+     public boolean setFacingDirection(BlockFace face, boolean force) {
+         if (super.setFacingDirection(face, force)) {

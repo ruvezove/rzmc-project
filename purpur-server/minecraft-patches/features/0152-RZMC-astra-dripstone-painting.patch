@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 02:24:58 +0500
+Subject: [PATCH] RZMC v1.13: Dripstone generation and painting geometry
+
+
+diff --git a/net/minecraft/world/level/levelgen/feature/LargeDripstoneFeature.java b/net/minecraft/world/level/levelgen/feature/LargeDripstoneFeature.java
+index fad2d4d..69d8e6a 100644
+--- a/net/minecraft/world/level/levelgen/feature/LargeDripstoneFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/LargeDripstoneFeature.java
+@@ -186,12 +186,32 @@ public record LargeDripstoneFeature(
+             return (int)SpeleothemUtils.getSpeleothemHeight(checkRadius, this.radius, this.scale, this.bluntness);
+         }
+ 
++        // The registry bounds column radii at 16. Only the unscaled shape is shared.
++        private static final class UnitProfiles {
++            private static final double[][] SHAPES = create();
++
++            private static double[][] create() {
++                double[][] shapes = new double[17][];
++                for (int radius = 2; radius < shapes.length; radius++) {
++                    double[] column = shapes[radius] = new double[radius * radius + 1];
++                    for (int squared = 1; squared < column.length; squared++) {
++                        column[squared] = SpeleothemUtils.radialShape(Mth.sqrt(squared), radius);
++                    }
++                }
++                return shapes;
++            }
++        }
++
+         private void placeBlocks(final WorldGenLevel level, final RandomSource random, final LargeDripstoneFeature.WindOffsetter wind) {
++            double[] shapes = this.radius >= 2 && this.radius < UnitProfiles.SHAPES.length ? UnitProfiles.SHAPES[this.radius] : null;
+             for (int dx = -this.radius; dx <= this.radius; dx++) {
+                 for (int dz = -this.radius; dz <= this.radius; dz++) {
+-                    float currentRadius = Mth.sqrt(dx * dx + dz * dz);
++                    int squared = dx * dx + dz * dz;
++                    float currentRadius = Mth.sqrt(squared);
+                     if (!(currentRadius > this.radius)) {
+-                        int height = this.getHeightAtRadius(currentRadius);
++                        int height = shapes == null || squared == 0 || currentRadius < this.bluntness
++                            ? this.getHeightAtRadius(currentRadius)
++                            : (int)SpeleothemUtils.scaleHeight(shapes[squared], this.radius, this.scale);
+                         if (height > 0) {
+                             if (random.nextFloat() < 0.2) {
+                                 height = (int)(height * Mth.randomBetween(random, 0.8F, 1.0F));
+diff --git a/net/minecraft/world/level/levelgen/feature/SpeleothemUtils.java b/net/minecraft/world/level/levelgen/feature/SpeleothemUtils.java
+index 1a76e91..7a69e62 100644
+--- a/net/minecraft/world/level/levelgen/feature/SpeleothemUtils.java
++++ b/net/minecraft/world/level/levelgen/feature/SpeleothemUtils.java
+@@ -19,12 +19,19 @@ public class SpeleothemUtils {
+             xzDistanceFromCenter = bluntness;
+         }
+ 
+-        double cutoff = 0.384;
++        return scaleHeight(radialShape(xzDistanceFromCenter, speleothemRadius), speleothemRadius, scale);
++    }
++
++    static double radialShape(final double xzDistanceFromCenter, final double speleothemRadius) {
+         double r = xzDistanceFromCenter / speleothemRadius * 0.384;
+         double part1 = 0.75 * Math.pow(r, 1.3333333333333333);
+         double part2 = Math.pow(r, 0.6666666666666666);
+         double part3 = 0.3333333333333333 * Math.log(r);
+-        double heightRelativeToMaxRadius = scale * (part1 - part2 - part3);
++        return part1 - part2 - part3;
++    }
++
++    static double scaleHeight(final double shape, final double speleothemRadius, final double scale) {
++        double heightRelativeToMaxRadius = scale * shape;
+         heightRelativeToMaxRadius = Math.max(heightRelativeToMaxRadius, 0.0);
+         return heightRelativeToMaxRadius / 0.384 * speleothemRadius;
+     }
