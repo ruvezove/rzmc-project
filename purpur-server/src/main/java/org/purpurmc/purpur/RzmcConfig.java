@@ -55,6 +55,9 @@ public final class RzmcConfig {
             next.addDefault("settings.world-height.logical-height", 384);
             next.addDefault("settings.world-height.protect-existing-profiles", false);
             next.addDefault("settings.world-height.migration-preflight.enabled", false);
+            next.addDefault("settings.world-height.migration-preflight.apply-expansion", false);
+            next.addDefault("settings.world-height.migration-preflight.source-logical-height", 384);
+            next.addDefault("settings.world-height.migration-preflight.target-logical-height", 448);
             next.addDefault("settings.world-height.migration-preflight.original-world", "");
             next.addDefault("settings.world-height.migration-preflight.staging-world", "");
             next.addDefault("settings.world-height.migration-preflight.dimension", "minecraft:overworld");

@@ -1,0 +1,412 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 19:39:36 +0500
+Subject: [PATCH] RZMC v0.98: Stage an offline upward height expansion
+
+
+diff --git a/net/minecraft/server/RzmcHeightPilot.java b/net/minecraft/server/RzmcHeightPilot.java
+index 2488829..cb0839b 100644
+--- a/net/minecraft/server/RzmcHeightPilot.java
++++ b/net/minecraft/server/RzmcHeightPilot.java
+@@ -48,7 +48,8 @@ final class RzmcHeightPilot {
+         Object configuredWorld = config.get("settings.world-height.world");
+         if (configuredWorld != null && !(configuredWorld instanceof String)) throw new IOException("settings.world-height.world must be a world name or empty string");
+         String requested = configuredWorld == null ? "" : (String)configuredWorld;
+-        boolean reserved = worldName.toLowerCase(java.util.Locale.ROOT).startsWith(PREFIX);
++        String lowerName = worldName.toLowerCase(java.util.Locale.ROOT);
++        boolean reserved = lowerName.startsWith(PREFIX) && !lowerName.startsWith("rzmc-height-stage-");
+         if (requested.isEmpty()) {
+             if (reserved || Files.exists(world.resolve(MARKER), LinkOption.NOFOLLOW_LINKS) || Files.exists(world.resolve(PACK), LinkOption.NOFOLLOW_LINKS)) throw new IOException("RZMC height profile requires the same opt-in setting; refusing vanilla fallback");
+             return new Claim(null, false);
+diff --git a/net/minecraft/server/level/RzmcDimensionHeightGuard.java b/net/minecraft/server/level/RzmcDimensionHeightGuard.java
+index 46f2746..3ea60e8 100644
+--- a/net/minecraft/server/level/RzmcDimensionHeightGuard.java
++++ b/net/minecraft/server/level/RzmcDimensionHeightGuard.java
+@@ -19,6 +19,9 @@ final class RzmcDimensionHeightGuard {
+ 
+     static void verify(Path directory, ResourceKey<Level> dimension, UUID worldId, DimensionType type, boolean establish) {
+         Path marker = directory.resolve(FILE);
++        if (!Files.notExists(directory.resolve("rzmc-height-migration-incomplete"), LinkOption.NOFOLLOW_LINKS)) {
++            throw new IllegalStateException("RZMC height migration incomplete for " + dimension.identifier() + "; restore or discard the staging copy");
++        }
+         if (!establish && Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) return;
+         String profile = "rzmc-dimension-height-v1\n"
+             + "dimension=" + dimension.identifier() + "\n"
+diff --git a/net/minecraft/server/level/RzmcHeightExpansion.java b/net/minecraft/server/level/RzmcHeightExpansion.java
+new file mode 100644
+index 0000000..7b6b468
+--- /dev/null
++++ b/net/minecraft/server/level/RzmcHeightExpansion.java
+@@ -0,0 +1,352 @@
++package net.minecraft.server.level;
++
++import ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil;
++import java.io.IOException;
++import java.nio.channels.FileChannel;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.LinkOption;
++import java.nio.file.Path;
++import java.nio.file.StandardCopyOption;
++import java.nio.file.StandardOpenOption;
++import java.security.MessageDigest;
++import java.security.NoSuchAlgorithmException;
++import java.util.ArrayList;
++import java.util.HashSet;
++import java.util.HexFormat;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++import java.util.TreeMap;
++import java.util.UUID;
++import java.util.regex.Pattern;
++import net.minecraft.nbt.ByteTag;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.nbt.NbtAccounter;
++import net.minecraft.nbt.NbtIo;
++import net.minecraft.resources.ResourceKey;
++import net.minecraft.world.level.ChunkPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.chunk.storage.RegionFile;
++import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
++import net.minecraft.world.level.dimension.DimensionType;
++
++/**
++ * Limited, offline upward expansion of an independently copied, stopped dimension.
++ * Never writes the original. Does not modify datapacks, promote the copy, or certify runtime relighting.
++ */
++public final class RzmcHeightExpansion {
++    private RzmcHeightExpansion() {}
++
++    private static final String GUARD = "rzmc-dimension-height.txt";
++    public static final String INCOMPLETE = "rzmc-height-migration-incomplete";
++    private static final String PILOT = "rzmc-height-profile.txt";
++    private static final Pattern REGION = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.mca");
++    private static final Set<String> CHUNK_KEYS = Set.of(
++        "DataVersion", "xPos", "yPos", "zPos", "LastUpdate", "InhabitedTime", "Status",
++        "sections", "isLightOn", "block_entities", "block_ticks", "fluid_ticks",
++        "PostProcessing", "Heightmaps", "structures", "ChunkBukkitValues", SaveUtil.STARLIGHT_VERSION_TAG);
++    private static final Set<String> SECTION_KEYS = Set.of(
++        "Y", "block_states", "biomes", "BlockLight", "SkyLight",
++        SaveUtil.BLOCKLIGHT_STATE_TAG, SaveUtil.SKYLIGHT_STATE_TAG);
++
++    public record Result(long rewrittenChunks, int regions, RzmcHeightMigrationPreflight.Report stagedReport) {}
++    private record Region(Path source, Path stage, int x, int z, String digest) {}
++
++    /**
++     * Caller supplies actual resolved source/target profiles and an independently copied target
++     * datapack on the staging world. Source must remain stopped and unmodified by the operator.
++     * The existing world lock on the stage is exclusively held for the entire operation.
++     */
++    public static Result expand(Path originalWorld, Path stageWorld, ResourceKey<Level> dimension,
++                                RzmcHeightMigrationPreflight.Profile source, int sourceLogicalHeight,
++                                RzmcHeightMigrationPreflight.Profile target, int targetLogicalHeight,
++                                int expectedDataVersion) throws IOException {
++        if (source.minY() != target.minY() || target.height() <= source.height()
++            || sourceLogicalHeight < 0 || sourceLogicalHeight > source.height()
++            || targetLogicalHeight < 0 || targetLogicalHeight > target.height()) {
++            throw new IOException("Only fixed-minY upward expansion is supported");
++        }
++        Path original = directory(originalWorld);
++        Path stage = directory(stageWorld);
++        if (Files.isSameFile(original, stage) || original.startsWith(stage) || stage.startsWith(original)) {
++            throw new IOException("Stage must be separate");
++        }
++        if (!stage.getFileName().toString().startsWith("rzmc-height-stage-")) throw new IOException("Stage must use the explicit staging prefix");
++        refusePilot(original);
++        refusePilot(stage);
++        verifyIndependentTree(original, stage);
++        Path relative = original.relativize(DimensionType.getStorageFolder(dimension, original).normalize());
++        if (relative.isAbsolute() || relative.startsWith("..")) throw new IOException("Invalid native dimension path");
++        Path sourceDim = directory(original.resolve(relative));
++        Path stageDim = directory(stage.resolve(relative));
++        if (!sourceDim.startsWith(original) || !stageDim.startsWith(stage) || Files.isSameFile(sourceDim, stageDim)) {
++            throw new IOException("Dimension path is not isolated");
++        }
++        Path sourceMarker = file(sourceDim.resolve(GUARD));
++        Path stageMarker = file(stageDim.resolve(GUARD));
++        distinct(sourceMarker, stageMarker);
++        String oldMarker = smallText(sourceMarker);
++        if (!oldMarker.equals(smallText(stageMarker))) throw new IOException("Stage marker differs from source");
++        UUID worldId = markerId(oldMarker, dimension, source, sourceLogicalHeight);
++        Path sentinel = stageDim.resolve(INCOMPLETE);
++        if (Files.exists(sourceDim.resolve(INCOMPLETE), LinkOption.NOFOLLOW_LINKS)
++            || Files.exists(sentinel, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Incomplete migration marker present");
++        Path sourceLock = file(original.resolve("session.lock"));
++        Path stageLock = file(stage.resolve("session.lock"));
++        distinct(sourceLock, stageLock);
++
++        // Do not call DirectoryLock.create: it writes to session.lock before acquiring the lock.
++        try (FileChannel originalChannel = FileChannel.open(sourceLock, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
++             var sourceSession = originalChannel.tryLock();
++             FileChannel lockChannel = FileChannel.open(stageLock, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
++             var lock = lockChannel.tryLock()) {
++            if (sourceSession == null || lock == null) throw new IOException("Original or stage is in use");
++            var pre = RzmcHeightMigrationPreflight.scan(original, stage, relative, source, target, expectedDataVersion);
++            requireComplete(pre);
++            List<Region> regions = regions(directory(sourceDim.resolve("region")), directory(stageDim.resolve("region")));
++            if (regions.size() != pre.regionFiles()) throw new IOException("Region set changed");
++            if (!oldMarker.equals(smallText(sourceMarker)) || !oldMarker.equals(smallText(stageMarker))) {
++                throw new IOException("Dimension marker changed");
++            }
++
++            // First stage edit: loader must refuse any copy carrying this marker.
++            Files.writeString(sentinel, "RZMC upward expansion incomplete\n", StandardCharsets.UTF_8,
++                StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC);
++            RegionStorageInfo info = new RegionStorageInfo(stage.getFileName().toString(), dimension, "chunk");
++
++            // Native region reads may perform recovery. Validate every chunk before any intentional rewrite,
++            // verify the original/stage bytes still match afterward, and leave the sentinel on any failure.
++            long validated = 0;
++            for (Region region : regions) {
++                validatePair(region);
++                validated += visit(region, info, source, expectedDataVersion, false);
++            }
++            if (validated != pre.decodedChunks()) throw new IOException("Stage chunk inventory changed");
++            for (Region region : regions) validatePair(region);
++
++            long rewritten = 0;
++            for (Region region : regions) {
++                validatePair(region);
++                rewritten += visit(region, info, source, expectedDataVersion, true);
++            }
++            if (rewritten != validated) throw new IOException("Rewritten chunk inventory differs");
++
++            var after = RzmcHeightMigrationPreflight.scan(original, stage, relative, target, target, expectedDataVersion);
++            requireComplete(after);
++            if (after.decodedChunks() != validated || after.regionFiles() != regions.size()
++                || after.chunkSlots() != pre.chunkSlots() || after.chunksWithHeightmaps() != 0) {
++                throw new IOException("Staged postflight differs");
++            }
++            for (Region region : regions) {
++                if (!region.digest().equals(hash(file(region.source())))) throw new IOException("Original region changed");
++            }
++            if (!oldMarker.equals(smallText(sourceMarker)) || !oldMarker.equals(smallText(stageMarker))) {
++                throw new IOException("Dimension marker changed during migration");
++            }
++            distinct(sourceMarker, stageMarker);
++            String next = marker(dimension, worldId, target, targetLogicalHeight);
++            Path temp = stageDim.resolve(GUARD + ".migration-new");
++            Files.writeString(temp, next, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC);
++            Files.move(temp, stageMarker, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
++            if (!next.equals(smallText(stageMarker))) throw new IOException("Target marker verification failed");
++
++            // Transformation complete, not runtime confirmation. Operator must verify the staged world.
++            Files.delete(sentinel);
++            return new Result(rewritten, regions.size(), after);
++        }
++    }
++
++    private static void requireComplete(RzmcHeightMigrationPreflight.Report report) throws IOException {
++        if (report.incompleteOrInvalid() != 0 || report.decodedChunks() != report.chunkSlots() || report.contentSectionsOutsideTarget() != 0) {
++            throw new IOException("Incomplete region preflight");
++        }
++    }
++
++    private static long visit(Region region, RegionStorageInfo info, RzmcHeightMigrationPreflight.Profile source,
++                              int version, boolean rewrite) throws IOException {
++        long count = 0;
++        try (RegionFile storage = new RegionFile(info, region.stage(), region.stage().getParent(), true)) {
++            for (int z = 0; z < 32; z++) for (int x = 0; x < 32; x++) {
++                ChunkPos pos = new ChunkPos(Math.addExact(Math.multiplyExact(region.x(), 32), x),
++                    Math.addExact(Math.multiplyExact(region.z(), 32), z));
++                if (!storage.hasChunk(pos)) continue;
++                var tag = read(storage, pos);
++                validateChunk(tag, source, pos, version);
++                count++;
++                if (rewrite) {
++                    CompoundTag converted = tag.copy();
++                    converted.remove("Heightmaps");
++                    converted.remove("isLightOn");
++                    converted.remove(SaveUtil.STARLIGHT_VERSION_TAG);
++                    var sections = converted.getList("sections").orElseThrow();
++                    for (int i = 0; i < sections.size(); i++) {
++                        CompoundTag section = sections.getCompound(i).orElseThrow();
++                        section.remove("BlockLight");
++                        section.remove("SkyLight");
++                        section.remove(SaveUtil.BLOCKLIGHT_STATE_TAG);
++                        section.remove(SaveUtil.SKYLIGHT_STATE_TAG);
++                    }
++                    try (var out = storage.getChunkDataOutputStream(pos)) { NbtIo.write(converted, out); }
++                    storage.flush();
++                    if (!converted.equals(read(storage, pos))) throw new IOException("Native chunk readback differs");
++                }
++            }
++        }
++        return count;
++    }
++
++    private static CompoundTag read(RegionFile storage, ChunkPos pos) throws IOException {
++        try (var in = storage.getChunkDataInputStream(pos)) {
++            if (in == null) throw new IOException("Missing allocated chunk");
++            return NbtIo.read(in, NbtAccounter.uncompressedQuota());
++        }
++    }
++
++    private static void validateChunk(CompoundTag tag, RzmcHeightMigrationPreflight.Profile source,
++                                      ChunkPos pos, int version) throws IOException {
++        if (!CHUNK_KEYS.containsAll(tag.keySet()) || tag.getInt("DataVersion").orElse(-1) != version
++            || tag.getInt("xPos").orElseThrow() != pos.x() || tag.getInt("zPos").orElseThrow() != pos.z()
++            || tag.getInt("yPos").orElseThrow() != source.firstSection()
++            || !tag.getString("Status").orElse("").equals("minecraft:full")
++            || (tag.contains("ChunkBukkitValues") && !tag.getCompound("ChunkBukkitValues").orElseThrow().isEmpty())) {
++            throw new IOException("Partial chunk, retrogen, plugin data or unknown native fields");
++        }
++        var list = tag.getList("sections").orElseThrow();
++        Set<Integer> content = new HashSet<>(), seen = new HashSet<>();
++        for (int i = 0; i < list.size(); i++) {
++            var section = list.getCompound(i).orElseThrow();
++            if (!SECTION_KEYS.containsAll(section.keySet()) || !(section.get("Y") instanceof ByteTag)) {
++                throw new IOException("Unknown section fields");
++            }
++            int y = section.getByte("Y").orElseThrow();
++            if (!seen.add(y)) throw new IOException("Duplicate section");
++            if (source.containsSection(y)) {
++                if (section.getCompound("block_states").isEmpty() || section.getCompound("biomes").isEmpty()) {
++                    throw new IOException("Incomplete source palettes");
++                }
++                content.add(y);
++            } else if (section.contains("block_states") || section.contains("biomes")
++                || y < source.firstSection() - 1 || y > source.endSection()) {
++                throw new IOException("Content outside the old profile");
++            }
++        }
++        if (content.size() != source.height() / 16) throw new IOException("Missing source sections");
++        if (tag.getList("PostProcessing").orElseThrow().size() > source.height() / 16) {
++            throw new IOException("Invalid relative postprocessing range");
++        }
++    }
++
++    private static List<Region> regions(Path original, Path stage) throws IOException {
++        Map<String, Path> originals = listRegions(original), copies = listRegions(stage);
++        if (!originals.keySet().equals(copies.keySet())) throw new IOException("Stage region set differs");
++        List<Region> result = new ArrayList<>();
++        for (var entry : originals.entrySet()) {
++            Path src = entry.getValue(), dst = copies.get(entry.getKey());
++            distinct(src, dst);
++            var name = REGION.matcher(entry.getKey());
++            if (!name.matches()) throw new IOException("Invalid region name");
++            String digest = hash(src);
++            if (!digest.equals(hash(dst))) throw new IOException("Stage region digest differs");
++            result.add(new Region(src, dst, Integer.parseInt(name.group(1)), Integer.parseInt(name.group(2)), digest));
++        }
++        return List.copyOf(result);
++    }
++
++    private static Map<String, Path> listRegions(Path dir) throws IOException {
++        Map<String, Path> result = new TreeMap<>();
++        try (var entries = Files.newDirectoryStream(dir)) {
++            for (Path path : entries) {
++                String name = path.getFileName().toString();
++                if (!REGION.matcher(name).matches()) throw new IOException("Unsupported region entry");
++                result.put(name, file(path));
++            }
++        }
++        return result;
++    }
++
++    private static void validatePair(Region region) throws IOException {
++        distinct(file(region.source()), file(region.stage()));
++        if (!region.digest().equals(hash(region.source())) || !region.digest().equals(hash(region.stage()))) {
++            throw new IOException("Region changed before rewrite");
++        }
++    }
++
++    private static String hash(Path file) throws IOException {
++        try {
++            MessageDigest digest = MessageDigest.getInstance("SHA-256");
++            byte[] buffer = new byte[65536];
++            try (var in = Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
++                int n;
++                while ((n = in.read(buffer)) != -1) digest.update(buffer, 0, n);
++            }
++            return HexFormat.of().formatHex(digest.digest());
++        } catch (NoSuchAlgorithmException impossible) { throw new IOException(impossible); }
++    }
++
++    private static void verifyIndependentTree(Path original, Path stage) throws IOException {
++        try (var paths = Files.walk(stage)) {
++            for (var it = paths.iterator(); it.hasNext();) {
++                Path entry = it.next();
++                if (Files.isSymbolicLink(entry) || !entry.toRealPath().equals(entry.toRealPath(LinkOption.NOFOLLOW_LINKS))) {
++                    throw new IOException("Redirected staging entry");
++                }
++                if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) continue;
++                if (!Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Nonregular staging entry");
++                Path counterpart = original.resolve(stage.relativize(entry));
++                if (Files.exists(counterpart, LinkOption.NOFOLLOW_LINKS)) {
++                    distinct(file(counterpart), entry);
++                }
++            }
++        }
++    }
++
++    private static void distinct(Path source, Path stage) throws IOException {
++        if (Files.isSameFile(source, stage)) throw new IOException("Stage file is hardlinked to original");
++    }
++
++    private static void refusePilot(Path root) throws IOException {
++        if (Files.exists(root.resolve(PILOT), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Managed pilot migration unsupported");
++    }
++
++    private static String smallText(Path file) throws IOException {
++        if (Files.size(file) > 4096) throw new IOException("Profile marker too large");
++        return Files.readString(file, StandardCharsets.UTF_8);
++    }
++
++    private static UUID markerId(String text, ResourceKey<Level> dimension,
++                                 RzmcHeightMigrationPreflight.Profile profile, int logical) throws IOException {
++        String[] lines = text.split("\n", -1);
++        if (lines.length != 7 || !lines[2].startsWith("world-uuid=")) throw new IOException("Invalid guard marker");
++        UUID uuid;
++        try { uuid = UUID.fromString(lines[2].substring("world-uuid=".length())); }
++        catch (IllegalArgumentException bad) { throw new IOException("Invalid guard UUID", bad); }
++        if (!text.equals(marker(dimension, uuid, profile, logical))) throw new IOException("Source marker does not match requested profile");
++        return uuid;
++    }
++
++    private static String marker(ResourceKey<Level> dimension, UUID uuid,
++                                 RzmcHeightMigrationPreflight.Profile profile, int logical) {
++        return "rzmc-dimension-height-v1\ndimension=" + dimension.identifier() + "\nworld-uuid=" + uuid
++            + "\nmin-y=" + profile.minY() + "\nheight=" + profile.height() + "\nlogical-height=" + logical + "\n";
++    }
++
++    private static Path directory(Path path) throws IOException {
++        Path normalized = path.toAbsolutePath().normalize(), current = normalized.getRoot();
++        for (Path part : normalized) {
++            current = current.resolve(part);
++            if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)
++                || !current.toRealPath().equals(current.toRealPath(LinkOption.NOFOLLOW_LINKS))) throw new IOException("Redirected directory");
++        }
++        return normalized.toRealPath();
++    }
++
++    private static Path file(Path path) throws IOException {
++        Path absolute = path.toAbsolutePath().normalize();
++        Path parent = directory(absolute.getParent());
++        if (!Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS)
++            || !absolute.toRealPath().equals(absolute.toRealPath(LinkOption.NOFOLLOW_LINKS))
++            || !absolute.toRealPath().getParent().equals(parent)) throw new IOException("Redirected or missing file");
++        return absolute;
++    }
++}
+diff --git a/net/minecraft/server/level/RzmcHeightMigrationPreflight.java b/net/minecraft/server/level/RzmcHeightMigrationPreflight.java
+index 16ae48d..7e0c6e1 100644
+--- a/net/minecraft/server/level/RzmcHeightMigrationPreflight.java
++++ b/net/minecraft/server/level/RzmcHeightMigrationPreflight.java
+@@ -87,7 +87,14 @@ public final class RzmcHeightMigrationPreflight {
+         Report report = scan(original, stage, relative, source, target, dataVersion);
+         var logger = com.mojang.logging.LogUtils.getLogger();
+         logger.info("RZMC height migration preflight (read-only, NOT migration clearance): {}", new com.google.gson.Gson().toJson(report));
+-        return report.incompleteOrInvalid() != 0 || report.contentSectionsOutsideTarget() != 0 ? 2 : 0;
++        if (report.incompleteOrInvalid() != 0 || report.contentSectionsOutsideTarget() != 0) return 2;
++        if (config.getBoolean(key + "apply-expansion", false)) {
++            var result = RzmcHeightExpansion.expand(original, stage, dimension, source,
++                requiredInt(config, key + "source-logical-height"), target,
++                requiredInt(config, key + "target-logical-height"), dataVersion);
++            logger.info("RZMC staged height expansion completed (source untouched; verification before promotion required): {}", new com.google.gson.Gson().toJson(result));
++        }
++        return 0;
+     }
+ 
+     private static Path child(Path base, String name) throws IOException {
