@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:53:54 +0500
+Subject: [PATCH] RZMC v0.14: Honor disabled incremental autosave
+
+Backport reference: https://github.com/PaperMC/Paper/commit/5ec64b32 (adapted to AutosavePeriod)
+
+diff --git a/ca/spottedleaf/moonrise/paper/PaperHooks.java b/ca/spottedleaf/moonrise/paper/PaperHooks.java
+index 26e252d..4986aff 100644
+--- a/ca/spottedleaf/moonrise/paper/PaperHooks.java
++++ b/ca/spottedleaf/moonrise/paper/PaperHooks.java
+@@ -215,7 +215,7 @@ public final class PaperHooks extends BaseChunkSystemHooks implements PlatformHo
+ 
+     @Override
+     public int configMaxAutoSavePerTick(final ServerLevel world) {
+-        return world.paperConfig().chunks.maxAutoSaveChunksPerTick;
++        return this.configAutoSaveInterval(world) > 0 ? world.paperConfig().chunks.maxAutoSaveChunksPerTick : 0;
+     }
+ 
+     @Override
