@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Fri, 1 Jan 2027 15:48:19 +0500
+Subject: [PATCH] RZMC v0.06: Coalesce same-tick map updates per player
+
+Backport reference: https://github.com/PaperMC/Paper/pull/14534 (adapted to 26.3)
+
+diff --git a/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java b/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
+index f071717..e1da203 100644
+--- a/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
++++ b/net/minecraft/world/level/saveddata/maps/MapItemSavedData.java
+@@ -623,6 +623,7 @@ public class MapItemSavedData extends SavedData {
+         private int maxDirtyY = 127;
+         private boolean dirtyDecorations = true;
+         private int tick;
++        private int lastMapUpdatePlayerTick = Integer.MIN_VALUE;
+         public int step;
+         // Paper start - Rework map holder tracking
+         private boolean inInventory;
+@@ -651,6 +652,12 @@ public class MapItemSavedData extends SavedData {
+         }
+ 
+         private @Nullable Packet<?> nextUpdatePacket(final MapId id) {
++            // RZMC - one map update attempt per player tick, independent of the number of copies.
++            final int playerTick = this.player.tickCount;
++            if (this.lastMapUpdatePlayerTick == playerTick) {
++                return null;
++            }
++            this.lastMapUpdatePlayerTick = playerTick;
+             MapItemSavedData.MapPatch patch;
+             // Paper start
+             if (!this.dirtyData && this.tick % 5 != 0) {
