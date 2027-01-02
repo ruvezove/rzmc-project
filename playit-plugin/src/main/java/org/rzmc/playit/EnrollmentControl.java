@@ -60,7 +60,7 @@ final class EnrollmentControl<T> {
         requesting = true;
         try {
             State stored = localState();
-            if (stored == State.ERROR_KEY_STORAGE) return stored;
+            if (stored == State.KEY_PRESENT || stored == State.ERROR_KEY_STORAGE) return stored;
             if (owned == null) {
                 owned = factory.get();
                 if (owned == null) {

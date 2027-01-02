@@ -17,6 +17,7 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
     private final InetSocketAddress targetAddress;
     private final PlayitAgent agent;
     private final Runnable onLocalConnected;
+    private final Runnable onDisconnected;
 
     public ForwardingSocketCompatLayer(String id, InetSocketAddress targetAddress, PlayitAgent agent) {
         this(id, targetAddress, agent, () -> {});
@@ -24,6 +25,12 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
 
     public ForwardingSocketCompatLayer(String id, InetSocketAddress targetAddress, PlayitAgent agent,
                                       Runnable onLocalConnected) {
+        this(id, targetAddress, agent, onLocalConnected, () -> {});
+    }
+
+    public ForwardingSocketCompatLayer(String id, InetSocketAddress targetAddress, PlayitAgent agent,
+                                      Runnable onLocalConnected, Runnable onDisconnected) {
+        this.onDisconnected = java.util.Objects.requireNonNull(onDisconnected);
         this.onLocalConnected = java.util.Objects.requireNonNull(onLocalConnected);
         this.id = id;
         this.targetAddress = targetAddress;
@@ -123,6 +130,7 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
                 if (it.isSuccess()) {
                     if (ctx.channel().isActive()) {
                         onLocalConnected.run();
+                        fut.channel().closeFuture().addListener(closed -> onDisconnected.run());
                         ctx.read();
                     } else fut.channel().close();
                 } else {

@@ -17,6 +17,8 @@ public interface Platform {
     void notifyError();
     /** Acknowledgement of the ordinary authenticated control registration. */
     default void controlRegistered() {}
+    default void controlPong() {}
+    default void tunnelConfigured(boolean present) {}
     boolean shouldUseEpoll();
     Path getCustomTunnelsConfigPath();
 }

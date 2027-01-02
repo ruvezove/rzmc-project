@@ -39,3 +39,9 @@ tasks.register<JavaExec>("statusRegression") {
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("org.rzmc.playit.StatusRegression")
 }
+
+tasks.register<JavaExec>("transportRegression") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.rzmc.playit.internal.TransportRegression")
+}

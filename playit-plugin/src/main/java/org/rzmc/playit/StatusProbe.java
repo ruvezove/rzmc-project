@@ -22,6 +22,7 @@ final class StatusProbe {
         STOPPED,
         STARTING,
         CONNECTING,
+        RECONNECTING,
         TUNNEL_REGISTERED,
         FORWARDING,
         START_REQUESTED,
@@ -123,6 +124,7 @@ final class StatusProbe {
                 case "STOPPED" -> State.STOPPED;
                 case "STARTING" -> State.STARTING;
                 case "CONNECTING" -> State.CONNECTING;
+                case "RECONNECTING" -> State.RECONNECTING;
                 case "TUNNEL_REGISTERED" -> State.TUNNEL_REGISTERED;
                 case "FORWARDING" -> State.FORWARDING;
                 case "RUNNING" -> available ? State.RUNNING : State.UNAVAILABLE;

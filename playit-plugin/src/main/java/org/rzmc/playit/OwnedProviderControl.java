@@ -66,10 +66,10 @@ final class OwnedProviderControl<T extends PlayitTunnelService> {
             if (closed || !hasExactOwnedRegistration()) {
                 return StatusProbe.State.PROVIDER_CHANGED;
             }
-            if (attemptOutstanding && !"STOPPED".equals(owned.status())) {
+            if (attemptOutstanding && !"STOPPED".equals(owned.status()) && !"BLOCKED".equals(owned.status())) {
                 return StatusProbe.State.START_BLOCKED;
             }
-            // Only a confirmed STOPPED provider can accept another explicit attempt.
+            // Only a stopped or preflight-blocked provider can accept another explicit attempt.
             attemptOutstanding = starter.request(owned, enabled, ownerReviewed);
             return attemptOutstanding ? StatusProbe.State.START_REQUESTED : StatusProbe.State.START_BLOCKED;
         } catch (RuntimeException | LinkageError failure) {
@@ -126,6 +126,8 @@ final class OwnedProviderControl<T extends PlayitTunnelService> {
             stop();
         }
     }
+
+    T ownedProvider() { return owned; }
 
     boolean close() {
         closed = true;

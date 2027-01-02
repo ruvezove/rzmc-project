@@ -15,6 +15,10 @@ public class ApiClient {
 
     private String agentKey = null;
 
+    public void shutdown() {
+        httpClient.shutdownNow();
+    }
+
     public void setAgentKey(String agentKey) {
         this.agentKey = agentKey;
     }
@@ -32,7 +36,7 @@ public class ApiClient {
     private Object claimPost(String url, Object parameters, Class<?> successClass, Class<?> failClass)
             throws IOException, InterruptedException {
         var req = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(180))
+                .timeout(Duration.ofSeconds(15))
                 .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(parameters)))
                 .setHeader("Content-Type", "application/json")
                 .build();
@@ -58,7 +62,7 @@ public class ApiClient {
 
     public Object agentsRoutingGet() throws IOException, InterruptedException {
         var req = HttpRequest.newBuilder(URI.create("https://api.playit.gg/agents/routing/get"))
-                .timeout(Duration.ofSeconds(180))
+                .timeout(Duration.ofSeconds(15))
                 .POST(HttpRequest.BodyPublishers.ofString("{}"))
                 .setHeader("Content-Type", "application/json")
                 .setHeader("Authorization", "Agent-Key " + agentKey)
@@ -70,7 +74,7 @@ public class ApiClient {
 
     public Object agentsRundata() throws IOException, InterruptedException {
         var req = HttpRequest.newBuilder(URI.create("https://api.playit.gg/agents/rundata"))
-                .timeout(Duration.ofSeconds(180))
+                .timeout(Duration.ofSeconds(15))
                 .POST(HttpRequest.BodyPublishers.ofString("{}"))
                 .setHeader("Content-Type", "application/json")
                 .setHeader("Authorization", "Agent-Key " + agentKey)
@@ -82,7 +86,7 @@ public class ApiClient {
 
     public Object protoRegister(ProtoRegisterRequest request) throws IOException, InterruptedException {
         var req = HttpRequest.newBuilder(URI.create("https://api.playit.gg/proto/register"))
-                .timeout(Duration.ofSeconds(180))
+                .timeout(Duration.ofSeconds(15))
                 .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(request)))
                 .setHeader("Content-Type", "application/json")
                 .setHeader("Authorization", "Agent-Key " + agentKey)
@@ -95,6 +99,7 @@ public class ApiClient {
     public Object tunnelsCreate(TunnelsCreateRequest request) throws IOException, InterruptedException {
         var stringified = GSON.toJson(request);
         var req = HttpRequest.newBuilder(URI.create("https://api.playit.gg/tunnels/create"))
+                .timeout(Duration.ofSeconds(15))
                 .POST(HttpRequest.BodyPublishers.ofString(stringified))
                 .setHeader("Content-Type", "application/json")
                 .setHeader("Authorization", "Agent-Key " + agentKey)

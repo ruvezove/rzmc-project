@@ -64,7 +64,7 @@ public class PlayitAgent implements Closeable {
     private String claimCode;
     private String secretKey;
 
-    private AgentRundataResponse cachedRundata;
+    private volatile AgentRundataResponse cachedRundata;
 
     private final HashMap<String, CompatLayer> compatLayerOverlay = new HashMap<>();
     private final HashMap<String, TunnelCreateUseAllocation> allocs = new HashMap<>();
@@ -92,7 +92,7 @@ public class PlayitAgent implements Closeable {
         if (epoll) {
             group = new EpollEventLoopGroup();
         } else {
-            group = new NioEventLoopGroup();
+            group = new NioEventLoopGroup(minecraftOnly ? 2 : 0);
         }
         logger = platform.getLogger();
         try {
@@ -391,7 +391,7 @@ public class PlayitAgent implements Closeable {
         b.group(group);
         b.channel(epoll ? EpollDatagramChannel.class : NioDatagramChannel.class);
         b.handler(new ControlChannelHandler(addrsToTry));
-        controlChannel = controlOnly ? b.bind(0).sync().channel() : b.bind(0).channel();
+        controlChannel = b.bind(0).sync().channel();
     }
 
     private static final String ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
@@ -407,34 +407,46 @@ public class PlayitAgent implements Closeable {
 
     @Override
     public void close() throws IOException {
-        timer.stop();
-        if (datagramChannel != null) {
+        // Timer tasks can be inside HTTP calls. Cancel I/O before joining the timer.
+        apiClient.shutdown();
+        if (datagramChannel != null) datagramChannel.close();
+        if (controlChannel != null) controlChannel.close();
+        var terminated = group.shutdownGracefully(0, 4, TimeUnit.SECONDS);
+        var timerStopped = new java.util.concurrent.CompletableFuture<Void>();
+        Thread.ofVirtual().name("Playit-timer-stop").start(() -> {
             try {
-                datagramChannel.close().await();
-            } catch (InterruptedException ignored) {}
-        }
-        if (controlChannel != null) {
-            try {
-                controlChannel.close().await();
-            } catch (InterruptedException ignored) {}
+                timer.stop();
+                timerStopped.complete(null);
+            } catch (RuntimeException failure) {
+                timerStopped.completeExceptionally(failure);
+            }
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        if (!terminated.awaitUninterruptibly(5, TimeUnit.SECONDS) || !terminated.isSuccess()) {
+            throw new IOException("Playit event loop shutdown failed");
         }
         try {
-            group.shutdownGracefully().await();
-        } catch (InterruptedException ignored) {}
+            timerStopped.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new IOException(failure);
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException failure) {
+            throw new IOException("Playit timer shutdown failed", failure);
+        }
     }
 
     private class ControlChannelHandler extends SimpleChannelInboundHandler<DatagramPacket> {
-        private final Set<Long> pendingRequests = new HashSet<>();
+        private final Set<Long> pendingRequests = java.util.concurrent.ConcurrentHashMap.newKeySet();
         private byte[] authKey;
 
         private final List<InetSocketAddress> addresses;
-        private int currentTargetAddress = 0;
+        private volatile int currentTargetAddress = 0;
         private int currentTargetAddressTries = 0;
 
         private int rtt = -1;
 
         private long expiry = 0;
-        private AgentSessionId id;
+        private volatile AgentSessionId id;
 
         private Timeout establishReattemptTimeout;
         private Timeout keepaliveTimeout;
@@ -460,6 +472,7 @@ public class PlayitAgent implements Closeable {
                     return;
                 }
                 if (rpcResponse.content() instanceof PongControlResponse pong) {
+                    platform.controlPong();
                     if (pong.session_expire_at().isPresent()) {
                         expiry = (pong.session_expire_at().getAsLong() - pong.server_now()) + pong.request_now(); // wrong to about RTT, which is Close Enough
                     }
@@ -598,6 +611,7 @@ public class PlayitAgent implements Closeable {
                 var isv6 = addresses.get(currentTargetAddress).getAddress() instanceof Inet6Address;
                 var maxAttempts = isv6 ? 3 : 5;
                 if (currentTargetAddressTries >= maxAttempts) {
+                    currentTargetAddressTries = 0;
                     currentTargetAddress += 1;
                     currentTargetAddress %= addresses.size();
                     logger.info("trying next tunnel_addr: {}", addresses.get(currentTargetAddress));
@@ -606,6 +620,7 @@ public class PlayitAgent implements Closeable {
                 establishReattemptTimeout = timer.newTimeout(timeout.task(), 500, TimeUnit.MILLISECONDS);
             }, 500, TimeUnit.MILLISECONDS);
 
+            if (minecraftOnly && !controlOnly) platform.tunnelConfigured(true);
             if (controlOnly) return; // No tunnel refresh or data-plane handlers in enrollment mode.
 
             for (AgentTunnel tunnel : cachedRundata.tunnels) {
@@ -631,6 +646,10 @@ public class PlayitAgent implements Closeable {
                 var rundataResp = apiClient.agentsRundata();
                 if (!(rundataResp instanceof AgentRundataResponse))
                     throw new IOException("rundata error: " + rundataResp.toString());
+                if (minecraftOnly) {
+                    platform.tunnelConfigured(((AgentRundataResponse) rundataResp).tunnels.stream()
+                        .anyMatch(t -> "minecraft-java".equals(t.tunnel_type) && "tcp".equals(t.proto)));
+                }
                 if (!rundataResp.equals(cachedRundata)) {
                     for (AgentTunnel tunnel : ((AgentRundataResponse) rundataResp).tunnels) {
                         if ("minecraft-java".equals(tunnel.tunnel_type)) {

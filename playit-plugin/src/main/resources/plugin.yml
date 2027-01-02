@@ -2,13 +2,12 @@ name: RZMCPlayitStatus
 version: '0.16-SNAPSHOT'
 main: org.rzmc.playit.PlayitStatusPlugin
 api-version: '26.3'
-softdepend: [AuthMe]
 description: RZMC Playit service management
 commands:
   playit:
     aliases: [rzmc-playit]
     description: Status, transport lifecycle and agent enrollment
-    usage: /playit <status|transport-status|claim|claim status|claim cancel|start|stop agent|stop controller|rmkey|autostart>
+    usage: /playit [help|claim|start|stop|status|autostart|unlink]
     permission: rzmc.playit.status
 permissions:
   rzmc.playit.status:

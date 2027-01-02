@@ -69,9 +69,11 @@ public final class ExperimentalPlayitEnrollment {
             return false;
         }
         Path container = this.server.getWorldContainer().toPath().toAbsolutePath().normalize();
-        final boolean resume;
         try {
-            resume = PrivateAgentKeyStore.hasPrivateKey(container);
+            if (PrivateAgentKeyStore.hasPrivateKey(container)) {
+                this.state = State.KEY_PRESENT;
+                return false;
+            }
         } catch (IOException | RuntimeException unavailable) {
             this.state = State.ERROR_KEY_STORAGE;
             return false;
@@ -80,7 +82,7 @@ public final class ExperimentalPlayitEnrollment {
             this.state = State.BLOCKED;
             return false;
         }
-        ClaimAttempt next = new ClaimAttempt(console, container, resume);
+        ClaimAttempt next = new ClaimAttempt(console, container);
         this.attempt = next;
         this.state = State.STARTING;
         try {
@@ -111,21 +113,14 @@ public final class ExperimentalPlayitEnrollment {
         boolean interrupted = false;
         try {
             if (current.stopped()) return;
-            PrivateAgentKeyStore store = current.resume ? null : PrivateAgentKeyStore.prepareNew(current.container);
-            String storedKey = current.resume ? PrivateAgentKeyStore.readExisting(current.container) : null;
+            PrivateAgentKeyStore store = PrivateAgentKeyStore.prepareNew(current.container);
             if (current.stopped()) return;
-            ClaimPlatform platform = new ClaimPlatform(current, store, storedKey);
-            storedKey = null;
+            ClaimPlatform platform = new ClaimPlatform(current, store);
             failureState = State.ERROR_AGENT_INIT;
             constructing = true;
             agent = PlayitAgent.controlOnly(platform);
             constructing = false;
-            platform.clearKey();
             if (current.stopped()) return;
-            if (current.resume) {
-                if (agent.getClaimCode() != null) throw new IOException("Existing agent not validated");
-                accepted = true;
-            } else {
             String code = agent.getClaimCode();
             if (code == null || !code.matches("[A-Za-z0-9_-]{1,128}")) throw new IOException("No valid claim challenge available");
             failureState = State.ERROR_NETWORK;
@@ -170,29 +165,7 @@ public final class ExperimentalPlayitEnrollment {
                 failed = true;
                 failureState = State.ERROR_TIMEOUT;
             }
-            }
-            if (accepted && !failed && !current.stopped()) {
-                failureState = State.ERROR_CONTROL_CONNECT;
-                synchronized (this) {
-                    if (this.attempt != current || current.stopped()) return;
-                    this.state = State.CONTROL_CONNECTING;
-                }
-                agent.run();
-                long registrationDeadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
-                while (!current.stopped() && current.registered.getCount() != 0
-                        && System.nanoTime() < registrationDeadline) {
-                    current.stop.await(1, TimeUnit.SECONDS);
-                }
-                if (!current.stopped() && current.registered.getCount() != 0) {
-                    failed = true;
-                    failureState = State.ERROR_TIMEOUT;
-                } else if (!current.stopped()) {
-                    synchronized (this) {
-                        if (this.attempt == current && !current.stopped()) this.state = State.CONTROL_REGISTERED;
-                    }
-                    current.stop.await();
-                }
-            }
+            // The key is durable. Close enrollment before publishing ACCEPTED.
         } catch (ClaimFailure unavailable) {
             failed = true;
             failureState = switch (unavailable.reason()) {
@@ -235,14 +208,11 @@ public final class ExperimentalPlayitEnrollment {
     private static final class ClaimAttempt {
         final Console console;
         final Path container;
-        final boolean resume;
         final CountDownLatch stop = new CountDownLatch(1);
-        final CountDownLatch registered = new CountDownLatch(1);
         volatile boolean failed;
-        ClaimAttempt(Console console, Path container, boolean resume) {
+        ClaimAttempt(Console console, Path container) {
             this.console = console;
             this.container = container;
-            this.resume = resume;
         }
         boolean stopped() { return stop.getCount() == 0; }
     }
@@ -252,16 +222,13 @@ public final class ExperimentalPlayitEnrollment {
         private final PrivateAgentKeyStore store;
         private boolean written;
         private boolean linkDisplayed;
-        private String storedKey;
-        ClaimPlatform(ClaimAttempt current, PrivateAgentKeyStore store, String storedKey) {
+        ClaimPlatform(ClaimAttempt current, PrivateAgentKeyStore store) {
             this.current = current;
             this.store = store;
-            this.storedKey = storedKey;
         }
-        void clearKey() { this.storedKey = null; }
         @Override public Logger getLogger() { return NOPLogger.NOP_LOGGER; }
         @Override public String getVersion() { return "0.1.2-rzmc.11"; }
-        @Override public String getAgentKey() { return this.storedKey; }
+        @Override public String getAgentKey() { return null; }
         @Override public void writeAgentKey(String key) throws IOException {
             if (this.current.stopped() || this.written || !this.linkDisplayed || this.store == null) throw new IOException("Enrollment no longer accepting");
             this.store.writeNew(key);
@@ -271,7 +238,6 @@ public final class ExperimentalPlayitEnrollment {
         @Override public Path getCustomTunnelsConfigPath() { throw new UnsupportedOperationException("Custom routes disabled"); }
         @Override public void tunnelAddressInformation(String ignored) { }
         @Override public void notifyError() { this.current.failed = true; this.current.stop.countDown(); }
-        @Override public void controlRegistered() { this.current.registered.countDown(); }
         @Override public void newMinecraftConnection(InetSocketAddress peer, SocketChannel channel) { channel.close(); notifyError(); }
     }
 }

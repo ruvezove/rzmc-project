@@ -56,7 +56,7 @@
 
 ## RZMC v1.40 playit v0.14
 
-- Added local-console /playit rmkey to stop active sessions and remove the local agent credential without deleting remote tunnels. Source-only change; build and runtime verification pending.
+- Added local-console /playit unlink to stop active sessions and remove the local agent credential without deleting remote tunnels. Source-only change; build and runtime verification pending.
 
 ## RZMC v1.40 playit v0.15
 
@@ -66,4 +66,6 @@
 
 ## RZMC v1.40 playit v0.16
 
-- Dedicated adapter commands are enabled on installation; the two obsolete configuration flags are no longer required. Autostart remains off by default. The handoff readiness check and independent native game admission policy are preserved; the redundant immediate start check was removed. This does not enable unprotected offline-mode.
+- Run the game transport directly with a saved key. Enrollment closes after confirmation. The local console can confirm unlinking within 30 seconds.
+- Start asynchronously on plugin enable when configured. Recover from lost control replies and report active TCP connections separately from registration.
+- Remove whitelist, AuthMe and online-mode requirements for the transport. Server operators remain responsible for player authentication.

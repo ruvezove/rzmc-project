@@ -175,14 +175,25 @@ public final class StatusRegression {
 
         check(registry.factories == 0 && registry.queries == 0, "load has no provider side effects");
         check(observer.status() == StatusProbe.State.DETACHED, "initial detached");
+        var confirmation = new UnlinkConfirmation();
+        check(!confirmation.consume(1), "unlink needs confirmation");
+        confirmation.arm(10);
+        check(confirmation.consume(20) && !confirmation.consume(21), "confirmation used once");
+        confirmation.arm(100);
+        check(!confirmation.consume(30_000_000_100L), "confirmation expires");
+        confirmation.arm(200);
+        confirmation.cancel();
+        check(!confirmation.consume(201), "cancel leaves key untouched");
+        check(CommandSuggestions.suggest(new String[]{"unlink",""}, false).isEmpty(), "unlink is local only");
+        check(CommandSuggestions.suggest(new String[]{"unlink","c"}, true).size() == 2, "confirm or cancel");
         check(CommandSuggestions.suggest(new String[]{"auto",""}, true).isEmpty(), "unknown subcommand");
         check(CommandSuggestions.suggest(new String[]{"autostart","t"}, true).equals(java.util.List.of("toggle")), "toggle completion");
         check(CommandSuggestions.suggest(new String[]{"stop",""}, true).equals(java.util.List.of("agent","controller")), "separate stop completion");
         check(CommandSuggestions.suggest(new String[]{"claim","s"}, true).equals(java.util.List.of("status")), "claim status completion");
         check(!CommandSuggestions.suggest(new String[]{""}, false).contains("start"), "no management tab hint for readers");
         check(CommandSuggestions.suggest(new String[]{"autostart",""}, false).equals(java.util.List.of("status")), "read-only autostart completion");
-        check(CommandSuggestions.suggest(new String[]{"rm"}, true).equals(java.util.List.of("rmkey")), "local key removal completion");
-        check(CommandSuggestions.suggest(new String[]{"rm"}, false).isEmpty(), "key removal hidden for other callers");
+        check(CommandSuggestions.suggest(new String[]{"un"}, true).equals(java.util.List.of("unlink")), "local key removal completion");
+        check(CommandSuggestions.suggest(new String[]{"un"}, false).isEmpty(), "key removal hidden for other callers");
         check(observer.attachmentStatus() == StatusProbe.State.DETACHED, "initial binding detached");
         check(control.start(false, true, true, true) == StatusProbe.State.DISABLED, "disabled");
         check(control.start(true, false, true, true) == StatusProbe.State.START_BLOCKED, "no test opt-in");
@@ -277,19 +288,10 @@ public final class StatusRegression {
         var existingControl = new EnrollmentControl<>(() -> { existingCreations[0]++; return existing; },
             FakeEnrollment::begin, FakeEnrollment::status, FakeEnrollment::stop, () -> "KEY_PRESENT");
         check(existingControl.status() == EnrollmentControl.State.KEY_PRESENT, "stored credential metadata on restart");
-        check(existingControl.claim(console, true,true,true,true,true) == EnrollmentControl.State.CLAIM_REQUESTED, "existing key control resume queued");
-        check(existingCreations[0] == 1 && existing.begins == 1, "one explicit control resume");
-        existing.state = "CONTROL_CONNECTING";
-        check(existingControl.status() == EnrollmentControl.State.CONTROL_CONNECTING && !existingControl.canStartTransport(), "control connection pending");
-        existing.state = "CONTROL_REGISTERED";
-        check(existingControl.status() == EnrollmentControl.State.CONTROL_REGISTERED && !existingControl.canStartTransport(), "registered control excludes game transport");
-        check(existingControl.claim(console, true,true,true,true,true) == EnrollmentControl.State.CLAIM_BLOCKED, "duplicate control attempt refused");
-        check(existing.begins == 1, "no duplicate control attempt");
-        existingControl.forgetStoppedEnrollment();
-        check(existingControl.status() == EnrollmentControl.State.CONTROL_REGISTERED, "cannot forget active enrollment");
-        existing.state = "STOPPED";
-        existingControl.forgetStoppedEnrollment();
-        check(existingControl.status() == EnrollmentControl.State.KEY_PRESENT, "reset returns to local metadata");
+        check(existingControl.canStartTransport(), "start after restart needs no claim");
+        check(existingControl.claim(console, true,true,true,true,true) == EnrollmentControl.State.KEY_PRESENT,
+            "existing key skips enrollment");
+        check(existingCreations[0] == 0 && existing.begins == 0, "no setup controller created");
         check(existingControl.close(), "existing-key observer cleanup");
         check(enrollment.claim(console, false, true, true, true, true) == EnrollmentControl.State.DISABLED, "disabled claim");
         check(enrollment.claim(console, true, false, true, true, true) == EnrollmentControl.State.CLAIM_BLOCKED, "claim test opt-in required");
@@ -323,15 +325,8 @@ public final class StatusRegression {
         check(enrollment.status() == EnrollmentControl.State.DISABLED && !enrollment.canStartTransport(), "closed claim lifecycle");
 
         check(TestPolicy.eligible(server(true,true,true,"127.0.0.1",25565,false)), "isolated local policy");
-        check(!TestPolicy.eligible(server(false,true,true,"127.0.0.1",25565,false)), "transport requires online-mode");
-        check(TestPolicy.enrollmentEligible(server(false,true,true,"127.0.0.1",25565,false)), "local enrollment independent of game authentication");
-        check(!TestPolicy.enrollmentEligible(server(false,false,true,"127.0.0.1",25565,false)), "enrollment requires whitelist");
-        check(!TestPolicy.enrollmentEligible(server(false,true,false,"127.0.0.1",25565,false)), "enrollment requires enforcement");
-        check(!TestPolicy.enrollmentEligible(server(false,true,true,"192.0.2.1",25565,false)), "enrollment nonloopback refused");
-        check(!TestPolicy.enrollmentEligible(server(false,true,true,"127.0.0.1",0,false)), "enrollment invalid port refused");
-        check(!TestPolicy.enrollmentEligible(server(false,true,true,"127.0.0.1",25565,true)), "enrollment stopping refused");
-        check(!TestPolicy.eligible(server(true,false,true,"127.0.0.1",25565,false)), "requires whitelist");
-        check(!TestPolicy.eligible(server(true,true,false,"127.0.0.1",25565,false)), "requires enforcement");
+        check(TestPolicy.eligible(server(false,false,false,"127.0.0.1",25565,false)), "offline without whitelist or AuthMe");
+        check(TestPolicy.eligible(server(true,false,false,"127.0.0.1",25565,false)), "online without whitelist");
         check(!TestPolicy.eligible(server(true,true,true,"",25565,false)), "wildcard refused");
         check(!TestPolicy.eligible(server(true,true,true,"192.0.2.1",25565,false)), "nonloopback refused");
         check(!TestPolicy.eligible(server(true,true,true,"127.0.0.1",0,false)), "invalid port refused");
