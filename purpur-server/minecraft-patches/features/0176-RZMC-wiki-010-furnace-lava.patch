@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:55:25 +0500
+Subject: [PATCH] RZMC v1.65: Consume natural lava only on successful furnace ignition
+
+---
+ .../block/entity/AbstractFurnaceBlockEntity.java    | 21 ++++++++++++++-------
+ 1 file changed, 14 insertions(+), 7 deletions(-)
+
+diff --git a/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java b/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
+index c97881a..b3b15d4 100644
+--- a/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
+@@ -198,16 +198,15 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
+
+         ItemStack fuel = entity.items.get(1);
+         // Purpur start - Furnace uses lava from underneath
+-        boolean usedLavaFromUnderneath = false;
++        BlockState naturalLava = null;
+         if (level.purpurConfig.furnaceUseLavaFromUnderneath && !isLit && fuel.isEmpty() && !entity.items.get(0).isEmpty() && level.getGameTime() % 20 == 0) {
+             BlockPos below = entity.getBlockPos().below();
+             BlockState belowState = level.getBlockStateIfLoaded(below);
+             if (belowState != null && belowState.is(net.minecraft.world.level.block.Blocks.LAVA)) {
+                 net.minecraft.world.level.material.FluidState fluidState = belowState.getFluidState();
+                 if (fluidState != null && fluidState.isSource()) {
+-                    level.setBlock(below, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
++                    naturalLava = belowState;
+                     fuel = Items.LAVA_BUCKET.getDefaultInstance();
+-                    usedLavaFromUnderneath = true;
+                 }
+             }
+         }
+@@ -234,6 +233,16 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
+                             if (!burnEvent.callEvent()) return;
+                             newLitTime = burnEvent.getBurnTime();
+                             // CraftBukkit end
++                            if (naturalLava != null) {
++                                // The bucket is virtual. Commit the source only for a successful ignition.
++                                BlockPos below = pos.below();
++                                if (entity.isRemoved()) return;
++                                if (newLitTime <= 0 || !burnEvent.isBurning()
++                                    || (burnEvent.willConsumeFuel() && (level.getBlockStateIfLoaded(below) != naturalLava
++                                        || !level.setBlock(below, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3)))) {
++                                    newLitTime = 0;
++                                }
++                            }
+                             float newSpeedMultiplier = entity.getSpeedMultiplier(level, fuel);
+                             entity.litTimeRemaining = newLitTime;
+                             entity.litTotalTime = newLitTime;
+@@ -245,8 +254,8 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
+                             }
+
+                             if (newLitTime > 0 && burnEvent.isBurning()) { // CraftBukkit - respect event output
+-                                if (burnEvent.willConsumeFuel()) { // Paper - add consumeFuel to FurnaceBurnEvent
+-                                consumeFuel(level, pos, entity.items, fuel);
++                                if (naturalLava == null && burnEvent.willConsumeFuel()) { // Paper - add consumeFuel to FurnaceBurnEvent
++                                    consumeFuel(level, pos, entity.items, fuel);
+                                 } // Paper - add consumeFuel to FurnaceBurnEvent
+                                 isLit = true;
+                                 changed = true;
+@@ -299,8 +308,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
+         if (changed) {
+             setChanged(level, pos, state);
+         }
+-
+-        if (usedLavaFromUnderneath) entity.items.set(1, ItemStack.EMPTY); // Purpur - Furnace uses lava from underneath
+     }
+
+     private static void consumeFuel(final ServerLevel level, final BlockPos pos, final NonNullList<ItemStack> items, final ItemStack fuel) {
