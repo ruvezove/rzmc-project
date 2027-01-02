@@ -53,6 +53,7 @@ public class PlayitAgent implements Closeable {
     public final EventLoopGroup group;
     public final boolean epoll;
     private final boolean minecraftOnly;
+    private final boolean controlOnly;
     public final Logger logger;
 
     private Channel controlChannel;
@@ -75,8 +76,18 @@ public class PlayitAgent implements Closeable {
 
     /** Existing, operator-provisioned Minecraft TCP tunnels only. */
     public PlayitAgent(Platform platform, boolean minecraftOnly) {
+        this(platform, minecraftOnly, false);
+    }
+
+    /** Enrollment/control session: no remote tunnel creation or accepted data channels. */
+    public static PlayitAgent controlOnly(Platform platform) {
+        return new PlayitAgent(platform, true, true);
+    }
+
+    private PlayitAgent(Platform platform, boolean minecraftOnly, boolean controlOnly) {
         this.platform = platform;
         this.minecraftOnly = minecraftOnly;
+        this.controlOnly = controlOnly;
         epoll = platform.shouldUseEpoll();
         if (epoll) {
             group = new EpollEventLoopGroup();
@@ -361,7 +372,7 @@ public class PlayitAgent implements Closeable {
             throw new IOException("Error getting agent data: " + rundataResp.toString());
         }
         cachedRundata = (AgentRundataResponse) rundataResp;
-        if (minecraftOnly && cachedRundata.tunnels.stream().noneMatch(tunnel -> "minecraft-java".equals(tunnel.tunnel_type) && "tcp".equals(tunnel.proto))) {
+        if (minecraftOnly && !controlOnly && cachedRundata.tunnels.stream().noneMatch(tunnel -> "minecraft-java".equals(tunnel.tunnel_type) && "tcp".equals(tunnel.proto))) {
             throw new IOException("No existing Minecraft Java TCP tunnel configured");
         }
         var resp = apiClient.agentsRoutingGet();
@@ -380,7 +391,7 @@ public class PlayitAgent implements Closeable {
         b.group(group);
         b.channel(epoll ? EpollDatagramChannel.class : NioDatagramChannel.class);
         b.handler(new ControlChannelHandler(addrsToTry));
-        controlChannel = b.bind(0).channel();
+        controlChannel = controlOnly ? b.bind(0).sync().channel() : b.bind(0).channel();
     }
 
     private static final String ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
@@ -494,6 +505,7 @@ public class PlayitAgent implements Closeable {
                 } else if (rpcResponse.content() instanceof AgentRegisteredControlResponse agentRegistered) {
                     expiry = agentRegistered.expires_at();
                     id = agentRegistered.id();
+                    if (controlOnly) platform.controlRegistered();
                     if (pingTimeout == null) {
                         pingTimeout = timer.newTimeout(timeout -> {
                             var ch = ctx.channel();
@@ -526,6 +538,7 @@ public class PlayitAgent implements Closeable {
                     logger.error("Unhandled response type!");
                 }
             } else if (parsed instanceof AbstractNewClient newClient) {
+                if (controlOnly) return; // Never initiate a data connection in enrollment mode.
                 Bootstrap b = new Bootstrap();
                 b.group(group);
                 b.channel(epoll ? EpollSocketChannel.class : NioSocketChannel.class);
@@ -592,6 +605,8 @@ public class PlayitAgent implements Closeable {
                 sendPacket(ctx.channel(), new ControlRpcRequest(1, new PingControlRequest(System.currentTimeMillis(), OptionalInt.empty(), Optional.empty())));
                 establishReattemptTimeout = timer.newTimeout(timeout.task(), 500, TimeUnit.MILLISECONDS);
             }, 500, TimeUnit.MILLISECONDS);
+
+            if (controlOnly) return; // No tunnel refresh or data-plane handlers in enrollment mode.
 
             for (AgentTunnel tunnel : cachedRundata.tunnels) {
                 if (tunnel.proto.equals("udp"))

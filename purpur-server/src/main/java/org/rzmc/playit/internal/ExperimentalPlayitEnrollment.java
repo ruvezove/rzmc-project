@@ -19,10 +19,11 @@ import org.slf4j.helpers.NOPLogger;
 /** Explicit, separate operator-only enrollment; never starts the Playit data plane. */
 public final class ExperimentalPlayitEnrollment {
     private enum State {
-        IDLE, KEY_PRESENT, STARTING, WAITING_FOR_MANUAL_APPROVAL, STOPPING, ACCEPTED, STOPPED, ERROR, BLOCKED,
+        IDLE, KEY_PRESENT, STARTING, WAITING_FOR_MANUAL_APPROVAL, CONTROL_CONNECTING, CONTROL_REGISTERED,
+        STOPPING, ACCEPTED, STOPPED, ERROR, BLOCKED,
         REJECTED, ERROR_VERSION_TOO_LONG, ERROR_INVALID_CODE, ERROR_CODE_EXPIRED, ERROR_API_SETUP,
         ERROR_API_EXCHANGE, ERROR_HTTP, ERROR_RESPONSE, ERROR_NETWORK, ERROR_TIMEOUT,
-        ERROR_KEY_STORAGE, ERROR_CONSOLE, ERROR_AGENT_INIT, ERROR_CLEANUP
+        ERROR_KEY_STORAGE, ERROR_CONSOLE, ERROR_AGENT_INIT, ERROR_CONTROL_CONNECT, ERROR_CLEANUP
     }
     private final Server server;
     private volatile State state = State.IDLE;
@@ -55,11 +56,9 @@ public final class ExperimentalPlayitEnrollment {
             return false;
         }
         Path container = this.server.getWorldContainer().toPath().toAbsolutePath().normalize();
+        final boolean resume;
         try {
-            if (PrivateAgentKeyStore.hasPrivateKey(container)) {
-                this.state = State.KEY_PRESENT;
-                return false; // A validly stored local key is never overwritten by claim.
-            }
+            resume = PrivateAgentKeyStore.hasPrivateKey(container);
         } catch (IOException | RuntimeException unavailable) {
             this.state = State.ERROR_KEY_STORAGE;
             return false;
@@ -68,7 +67,7 @@ public final class ExperimentalPlayitEnrollment {
             this.state = State.BLOCKED;
             return false;
         }
-        ClaimAttempt next = new ClaimAttempt(console, container);
+        ClaimAttempt next = new ClaimAttempt(console, container, resume);
         this.attempt = next;
         this.state = State.STARTING;
         try {
@@ -99,15 +98,22 @@ public final class ExperimentalPlayitEnrollment {
         boolean interrupted = false;
         try {
             if (current.stopped()) return;
-            PrivateAgentKeyStore store = PrivateAgentKeyStore.prepareNew(current.container);
+            PrivateAgentKeyStore store = current.resume ? null : PrivateAgentKeyStore.prepareNew(current.container);
+            String storedKey = current.resume ? PrivateAgentKeyStore.readExisting(current.container) : null;
             if (current.stopped()) return;
-            ClaimPlatform platform = new ClaimPlatform(current, store);
+            ClaimPlatform platform = new ClaimPlatform(current, store, storedKey);
+            storedKey = null;
             failureState = State.ERROR_AGENT_INIT;
-            // No prior key is read. Only the pinned restricted official claim state machine is used.
+            // The control-only factory cannot accept data channels, even after a tunnel is configured.
             constructing = true;
-            agent = new PlayitAgent(platform, true);
+            agent = PlayitAgent.controlOnly(platform);
             constructing = false;
+            platform.clearKey();
             if (current.stopped()) return;
+            if (current.resume) {
+                if (agent.getClaimCode() != null) throw new IOException("Existing agent not validated");
+                accepted = true;
+            } else {
             String code = agent.getClaimCode();
             if (code == null || !code.matches("[A-Za-z0-9_-]{1,128}")) throw new IOException("No valid claim challenge available");
             // Show the challenge only after Playit accepts the setup request.
@@ -154,6 +160,29 @@ public final class ExperimentalPlayitEnrollment {
                 failed = true;
                 failureState = State.ERROR_TIMEOUT;
             }
+            }
+            if (accepted && !failed && !current.stopped()) {
+                failureState = State.ERROR_CONTROL_CONNECT;
+                synchronized (this) {
+                    if (this.attempt != current || current.stopped()) return;
+                    this.state = State.CONTROL_CONNECTING;
+                }
+                agent.run();
+                long registrationDeadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
+                while (!current.stopped() && current.registered.getCount() != 0
+                        && System.nanoTime() < registrationDeadline) {
+                    current.stop.await(1, TimeUnit.SECONDS);
+                }
+                if (!current.stopped() && current.registered.getCount() != 0) {
+                    failed = true;
+                    failureState = State.ERROR_TIMEOUT;
+                } else if (!current.stopped()) {
+                    synchronized (this) {
+                        if (this.attempt == current && !current.stopped()) this.state = State.CONTROL_REGISTERED;
+                    }
+                    current.stop.await();
+                }
+            }
         } catch (ClaimFailure unavailable) {
             failed = true;
             failureState = switch (unavailable.reason()) {
@@ -196,9 +225,15 @@ public final class ExperimentalPlayitEnrollment {
     private static final class ClaimAttempt {
         final Console console;
         final Path container;
+        final boolean resume;
         final CountDownLatch stop = new CountDownLatch(1);
+        final CountDownLatch registered = new CountDownLatch(1);
         volatile boolean failed;
-        ClaimAttempt(Console console, Path container) { this.console = console; this.container = container; }
+        ClaimAttempt(Console console, Path container, boolean resume) {
+            this.console = console;
+            this.container = container;
+            this.resume = resume;
+        }
         boolean stopped() { return stop.getCount() == 0; }
     }
 
@@ -207,12 +242,18 @@ public final class ExperimentalPlayitEnrollment {
         private final PrivateAgentKeyStore store;
         private boolean written;
         private boolean linkDisplayed;
-        ClaimPlatform(ClaimAttempt current, PrivateAgentKeyStore store) { this.current = current; this.store = store; }
+        private String storedKey;
+        ClaimPlatform(ClaimAttempt current, PrivateAgentKeyStore store, String storedKey) {
+            this.current = current;
+            this.store = store;
+            this.storedKey = storedKey;
+        }
+        void clearKey() { this.storedKey = null; }
         @Override public Logger getLogger() { return NOPLogger.NOP_LOGGER; }
-        @Override public String getVersion() { return "0.1.2-rzmc.10"; }
-        @Override public String getAgentKey() { return null; }
+        @Override public String getVersion() { return "0.1.2-rzmc.11"; }
+        @Override public String getAgentKey() { return this.storedKey; }
         @Override public void writeAgentKey(String key) throws IOException {
-            if (this.current.stopped() || this.written || !this.linkDisplayed) throw new IOException("Enrollment no longer accepting");
+            if (this.current.stopped() || this.written || !this.linkDisplayed || this.store == null) throw new IOException("Enrollment no longer accepting");
             this.store.writeNew(key);
             this.written = true;
         }
@@ -220,6 +261,7 @@ public final class ExperimentalPlayitEnrollment {
         @Override public Path getCustomTunnelsConfigPath() { throw new UnsupportedOperationException("Custom routes disabled"); }
         @Override public void tunnelAddressInformation(String ignored) { /* Never report readiness. */ }
         @Override public void notifyError() { this.current.failed = true; this.current.stop.countDown(); }
+        @Override public void controlRegistered() { this.current.registered.countDown(); }
         @Override public void newMinecraftConnection(InetSocketAddress peer, SocketChannel channel) { channel.close(); notifyError(); }
     }
 }

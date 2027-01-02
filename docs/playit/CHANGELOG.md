@@ -39,3 +39,7 @@
 ## RZMC v1.40 playit v0.10
 
 - Enrollment detects an existing private agent key via metadata only and reports KEY_PRESENT after restart; repeated claim no longer initiates re-enrollment or overwrites credentials. Claim API timeout increased to 180 seconds. The game transport admission policy is unchanged. 6/6 synthetic storage checks and 103 plugin assertions passed.
+
+## RZMC v1.40 playit v0.11
+
+- After successful owner enrollment, keep the authenticated agent control session alive. An explicit claim with an existing key resumes that control session without replacing the key. Report CONTROL_CONNECTING / CONTROL_REGISTERED based on the remote acknowledgement. Control-only mode never initiates data channels or creates remote tunnels; gameplay transport remains separate. Java 25 and 107 plugin assertions passed offline.

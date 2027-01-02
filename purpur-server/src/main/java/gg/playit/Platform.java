@@ -15,6 +15,8 @@ public interface Platform {
     void writeAgentKey(String agentKey) throws IOException;
     void tunnelAddressInformation(String addr);
     void notifyError();
+    /** Acknowledgement of the ordinary authenticated control registration. */
+    default void controlRegistered() {}
     boolean shouldUseEpoll();
     Path getCustomTunnelsConfigPath();
 }

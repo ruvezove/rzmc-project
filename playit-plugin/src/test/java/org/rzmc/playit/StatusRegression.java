@@ -264,8 +264,14 @@ public final class StatusRegression {
         var existingControl = new EnrollmentControl<>(() -> { existingCreations[0]++; return existing; },
             FakeEnrollment::begin, FakeEnrollment::status, FakeEnrollment::stop, () -> "KEY_PRESENT");
         check(existingControl.status() == EnrollmentControl.State.KEY_PRESENT, "stored credential metadata on restart");
-        check(existingControl.claim(console, true,true,true,true,true) == EnrollmentControl.State.KEY_PRESENT, "duplicate claim is idempotent");
-        check(existingCreations[0] == 0 && existing.begins == 0, "no enrollment or credential rewrite");
+        check(existingControl.claim(console, true,true,true,true,true) == EnrollmentControl.State.CLAIM_REQUESTED, "existing key control resume queued");
+        check(existingCreations[0] == 1 && existing.begins == 1, "one explicit control resume");
+        existing.state = "CONTROL_CONNECTING";
+        check(existingControl.status() == EnrollmentControl.State.CONTROL_CONNECTING && !existingControl.canStartTransport(), "control connection pending");
+        existing.state = "CONTROL_REGISTERED";
+        check(existingControl.status() == EnrollmentControl.State.CONTROL_REGISTERED && !existingControl.canStartTransport(), "registered control excludes game transport");
+        check(existingControl.claim(console, true,true,true,true,true) == EnrollmentControl.State.CLAIM_BLOCKED, "duplicate control attempt refused");
+        check(existing.begins == 1, "no duplicate control attempt");
         check(existingControl.close(), "existing-key observer cleanup");
         check(enrollment.claim(console, false, true, true, true, true) == EnrollmentControl.State.DISABLED, "disabled claim");
         check(enrollment.claim(console, true, false, true, true, true) == EnrollmentControl.State.CLAIM_BLOCKED, "claim test opt-in required");

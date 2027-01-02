@@ -9,11 +9,12 @@ import org.bukkit.command.ConsoleCommandSender;
 final class EnrollmentControl<T> {
     enum State {
         DISABLED, NO_ENROLLMENT, CLAIM_REQUESTED, CLAIM_BLOCKED, TRANSPORT_BUSY,
-        IDLE, KEY_PRESENT, STARTING, WAITING_FOR_MANUAL_APPROVAL, STOPPING, ACCEPTED, STOPPED,
+        IDLE, KEY_PRESENT, STARTING, WAITING_FOR_MANUAL_APPROVAL, CONTROL_CONNECTING, CONTROL_REGISTERED,
+        STOPPING, ACCEPTED, STOPPED,
         ERROR, BLOCKED, CANCEL_REQUESTED, UNKNOWN, PROVIDER_ERROR, REJECTED,
         ERROR_VERSION_TOO_LONG, ERROR_INVALID_CODE, ERROR_CODE_EXPIRED, ERROR_API_SETUP,
         ERROR_API_EXCHANGE, ERROR_HTTP, ERROR_RESPONSE, ERROR_NETWORK, ERROR_TIMEOUT,
-        ERROR_KEY_STORAGE, ERROR_CONSOLE, ERROR_AGENT_INIT, ERROR_CLEANUP
+        ERROR_KEY_STORAGE, ERROR_CONSOLE, ERROR_AGENT_INIT, ERROR_CONTROL_CONNECT, ERROR_CLEANUP
     }
 
     @FunctionalInterface
@@ -59,7 +60,7 @@ final class EnrollmentControl<T> {
         requesting = true;
         try {
             State stored = localState();
-            if (stored == State.KEY_PRESENT || stored == State.ERROR_KEY_STORAGE) return stored;
+            if (stored == State.ERROR_KEY_STORAGE) return stored;
             if (owned == null) {
                 owned = factory.get();
                 if (owned == null) {
@@ -155,6 +156,8 @@ final class EnrollmentControl<T> {
             case "KEY_PRESENT" -> State.KEY_PRESENT;
             case "STARTING" -> State.STARTING;
             case "WAITING_FOR_MANUAL_APPROVAL" -> State.WAITING_FOR_MANUAL_APPROVAL;
+            case "CONTROL_CONNECTING" -> State.CONTROL_CONNECTING;
+            case "CONTROL_REGISTERED" -> State.CONTROL_REGISTERED;
             case "STOPPING" -> State.STOPPING;
             case "ACCEPTED" -> State.ACCEPTED;
             case "STOPPED" -> State.STOPPED;
@@ -172,6 +175,7 @@ final class EnrollmentControl<T> {
             case "ERROR_KEY_STORAGE" -> State.ERROR_KEY_STORAGE;
             case "ERROR_CONSOLE" -> State.ERROR_CONSOLE;
             case "ERROR_AGENT_INIT" -> State.ERROR_AGENT_INIT;
+            case "ERROR_CONTROL_CONNECT" -> State.ERROR_CONTROL_CONNECT;
             case "ERROR_CLEANUP" -> State.ERROR_CLEANUP;
             case "BLOCKED" -> State.BLOCKED;
             default -> State.UNKNOWN;

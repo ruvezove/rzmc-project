@@ -1,6 +1,6 @@
 # RZMC Playit adapter (Phase 3, experimental)
 
-Version 0.10-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
+Version 0.11-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
 
 ## Configuration and ownership
 
@@ -41,4 +41,6 @@ Actual standalone Gradle 9.8.0 offline Java 25 compilation and JAR against the l
 
 No actual enrollment, credential reading, external API call, transport, public exposure, live server launch or in-game client test was performed. No assertion of reachability, owner identity consistency, protection compatibility, performance, or verified readiness. Integration remains experimental and unverified on real client/server traffic; no installation in a live server.
 
-An existing private credential is reported as KEY_PRESENT after restart using file metadata only; this is not remote verification. Repeated claim does not overwrite or replace it. Claim requests have a 180-second per-request timeout.
+An existing private credential is reported as KEY_PRESENT after restart using file metadata only; this is not remote verification. Repeated claim explicitly resumes the existing key for the control-only connection without replacing it. Claim requests have a 180-second per-request timeout.
+
+After owner approval, the agent maintains its authenticated control connection. CONTROL_REGISTERED denotes a received registration acknowledgement, not proof of a working Minecraft tunnel. Data channels and automatic remote tunnel creation are disabled in this mode; stopping the enrollment/control session is explicit via playit claim cancel or normal server stop.
