@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:55:29 +0500
+Subject: [PATCH] RZMC v1.68: Give successful parrot feeding priority over toggling sit
+
+---
+ net/minecraft/world/entity/animal/parrot/Parrot.java | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/net/minecraft/world/entity/animal/parrot/Parrot.java b/net/minecraft/world/entity/animal/parrot/Parrot.java
+index 2f4cdb9..7b88d6d 100644
+--- a/net/minecraft/world/entity/animal/parrot/Parrot.java
++++ b/net/minecraft/world/entity/animal/parrot/Parrot.java
+@@ -367,10 +367,13 @@ public class Parrot extends ShoulderRidingEntity {
+                 }
+             }
+
+-            if (this.level().purpurConfig.parrotBreedable) return super.mobInteract(player, hand); // Purpur - Breedable parrots
+             return InteractionResult.SUCCESS;
+         } else if (!itemStack.is(ItemTags.PARROT_POISONOUS_FOOD)) {
+             if (!this.isFlying() && this.isTame() && this.isOwnedBy(player)) {
++                if (this.isFood(itemStack)) {
++                    InteractionResult fed = super.mobInteract(player, hand);
++                    if (fed.consumesAction()) return fed;
++                }
+                 if (!this.level().isClientSide()) {
+                     this.setOrderedToSit(!this.isOrderedToSit());
+                 }
