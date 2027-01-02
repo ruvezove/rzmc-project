@@ -7,11 +7,7 @@ import io.netty.channel.socket.SocketChannel;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import org.bukkit.Server;
@@ -24,7 +20,6 @@ import org.slf4j.helpers.NOPLogger;
  * Created disabled, and never claims end-to-end readiness from a vendor address/status callback.
  */
 public final class ExperimentalPlayitTunnelService implements PlayitTunnelService {
-    private static final int MAX_KEY_BYTES = 4096;
     private enum State { DISABLED, STARTING, UNVERIFIED, STOPPING, STOPPED, ERROR, BLOCKED }
     private final Server server;
     private volatile State state = State.DISABLED;
@@ -59,9 +54,12 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
             this.state = State.BLOCKED;
             return false;
         }
-        Path file = this.server.getWorldContainer().toPath().toAbsolutePath().normalize()
-            .resolve("playit").resolve("agent_key.txt");
-        Attempt next = new Attempt(port, file);
+        Path container = this.server.getWorldContainer().toPath().toAbsolutePath().normalize();
+        if (!ExclusivePlayitAttempt.tryAcquire()) {
+            this.state = State.BLOCKED;
+            return false;
+        }
+        Attempt next = new Attempt(port, container);
         this.attempt = next;
         this.state = State.STARTING;
         try {
@@ -70,6 +68,7 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
         } catch (RuntimeException unavailable) {
             this.attempt = null;
             this.state = State.ERROR;
+            ExclusivePlayitAttempt.release();
             return false;
         }
     }
@@ -112,14 +111,19 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
     private void runAttempt(Attempt current) {
         PlayitAgent agent = null;
         MinecraftOnlyPlatform platform = null;
+        boolean constructing = false;
+        boolean cleanupConfirmed = true;
+        boolean interrupted = false;
         try {
             if (current.stopped()) return;
-            String key = readProvisionedKey(current.keyFile);
+            String key = PrivateAgentKeyStore.readExisting(current.container);
             if (current.stopped()) return;
             platform = new MinecraftOnlyPlatform(current, key);
             // Deliberately requires the restricted vendored MIT companion mode.
             // No legacy constructor or automatic enrollment fallback exists here.
+            constructing = true;
             agent = new PlayitAgent(platform, true);
+            constructing = false;
             platform.clearKey();
             if (current.stopped()) return;
             if (agent.getClaimCode() != null) {
@@ -134,9 +138,9 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
                 if (this.attempt == current && !current.stopped()) this.state = State.UNVERIFIED;
             }
             current.stop.await();
-        } catch (InterruptedException interrupted) {
+        } catch (InterruptedException interruptedFailure) {
             requestStop(current, !current.stopped());
-            Thread.currentThread().interrupt();
+            interrupted = true;
         } catch (IOException | RuntimeException unavailable) {
             // Never include vendor exceptions, credentials, endpoint data or addresses in logs/status.
             requestStop(current, true);
@@ -148,31 +152,21 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
                     agent.close();
                 } catch (IOException | RuntimeException cleanupFailure) {
                     current.failed = true;
+                    cleanupConfirmed = false;
                 }
             }
+            if (constructing) {
+                current.failed = true; // Constructor failure might leave partial resources; fail closed.
+                cleanupConfirmed = false;
+            }
+            if (cleanupConfirmed) ExclusivePlayitAttempt.release();
             synchronized (this) {
                 if (this.attempt == current) {
                     this.attempt = null;
                     this.state = current.failed ? State.ERROR : State.STOPPED;
                 }
             }
-        }
-    }
-
-    private static String readProvisionedKey(Path keyFile) throws IOException {
-        if (Files.isSymbolicLink(keyFile.getParent()) || !Files.isRegularFile(keyFile, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("Pre-provisioned agent key missing");
-        }
-        try (var source = Files.newInputStream(keyFile, LinkOption.NOFOLLOW_LINKS)) {
-            byte[] bytes = source.readNBytes(MAX_KEY_BYTES + 1);
-            try {
-                if (bytes.length == 0 || bytes.length > MAX_KEY_BYTES) throw new IOException("Invalid key file size");
-                String key = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().strip();
-                if (key.isEmpty() || key.chars().anyMatch(Character::isWhitespace)) throw new IOException("Invalid key file format");
-                return key;
-            } finally {
-                Arrays.fill(bytes, (byte) 0);
-            }
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 
@@ -226,13 +220,13 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
 
     private static final class Attempt {
         final int port;
-        final Path keyFile;
+        final Path container;
         final CountDownLatch stop = new CountDownLatch(1);
         volatile boolean accepting;
         volatile boolean failed;
-        Attempt(int port, Path keyFile) {
+        Attempt(int port, Path container) {
             this.port = port;
-            this.keyFile = keyFile;
+            this.container = container;
         }
         boolean stopped() { return this.stop.getCount() == 0; }
     }

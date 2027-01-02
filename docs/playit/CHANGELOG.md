@@ -15,3 +15,7 @@
 ## RZMC v1.40 playit v0.04
 
 - Coordinate both TCP endpoints before application data forwarding; release unforwarded buffers and close both halves on an ordinary terminal failure. 17 isolated Netty checks passed.
+
+## RZMC v1.40 playit v0.05
+
+- Added explicit local-console enrollment using the existing upstream claim API, owner-only local credential persistence, exclusive lifecycle and safe shutdown. Registration requires manual approval; no automatic remote tunnel creation or startup. 36 isolated policy/lifecycle checks and synthetic private key-store checks passed.
