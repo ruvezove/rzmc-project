@@ -16,6 +16,7 @@ import org.rzmc.playit.internal.ExperimentalPlayitTunnelService;
 import org.rzmc.playit.internal.ExperimentalPlayitEnrollment;
 
 public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
+    private static final String TUNNEL_WARNING = "Внимание: вы используете публичный туннель Playit на свой страх и риск. За авторизацию и защиту игрового сервера отвечает его владелец.";
     private static final String USAGE =
         "Команды: /playit <status|transport-status|attach|detach|claim|claim status|claim cancel|"
         + "start|stop agent|stop controller|rmkey|autostart [toggle|on|off|status]>";
@@ -28,6 +29,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onEnable() {
+        getLogger().warning(TUNNEL_WARNING);
         saveDefaultConfig();
         session = new StatusProbe(this, getServer().getServicesManager(),
             getConfig().getBoolean("enabled", false));
@@ -300,6 +302,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
 
     /** Control session is stopped first; actual game policy is rechecked before starting. */
     private void requestGameStart(CommandSender sender) {
+        sender.sendMessage(TUNNEL_WARNING);
         if (!gameStartAllowed()) {
             sender.sendMessage("Игровой транспорт Playit: START_BLOCKED");
             if (!getServer().getOnlineMode() && !ExperimentalPlayitTunnelService.gameAdmissionReady(getServer())) {
