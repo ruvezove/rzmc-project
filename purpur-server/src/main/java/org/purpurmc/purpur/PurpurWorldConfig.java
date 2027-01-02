@@ -98,6 +98,14 @@ public class PurpurWorldConfig {
         return BooleanUtils.toBooleanObject(val, "true", "false", "default");
     }
 
+    private double getProbability(String path, double def) {
+        String defaults = "world-settings.default." + path;
+        String override = "world-settings." + worldName + "." + path;
+        if (!PurpurConfig.config.contains(defaults)) PurpurConfig.config.addDefault(defaults, def);
+        double fallback = PurpurConfig.getFraction(defaults, def);
+        return PurpurConfig.config.contains(override) ? PurpurConfig.getFraction(override, fallback) : fallback;
+    }
+
     private double getDouble(String path, double def) {
         if (PurpurConfig.config.get("world-settings.default." + path) == null) {
             PurpurConfig.config.addDefault("world-settings.default." + path, def);
@@ -3831,10 +3839,10 @@ public class PurpurWorldConfig {
     public float cauldronDripstoneWaterFillChance = 0.17578125F;
     public float cauldronDripstoneLavaFillChance = 0.05859375F;
     private void cauldronSettings() {
-        cauldronRainChance = (float) getDouble("blocks.cauldron.fill-chances.rain", cauldronRainChance);
-        cauldronPowderSnowChance = (float) getDouble("blocks.cauldron.fill-chances.powder-snow", cauldronPowderSnowChance);
-        cauldronDripstoneWaterFillChance = (float) getDouble("blocks.cauldron.fill-chances.dripstone-water", cauldronDripstoneWaterFillChance);
-        cauldronDripstoneLavaFillChance = (float) getDouble("blocks.cauldron.fill-chances.dripstone-lava", cauldronDripstoneLavaFillChance);
+        cauldronRainChance = (float) getProbability("blocks.cauldron.fill-chances.rain", cauldronRainChance);
+        cauldronPowderSnowChance = (float) getProbability("blocks.cauldron.fill-chances.powder-snow", cauldronPowderSnowChance);
+        cauldronDripstoneWaterFillChance = (float) getProbability("blocks.cauldron.fill-chances.dripstone-water", cauldronDripstoneWaterFillChance);
+        cauldronDripstoneLavaFillChance = (float) getProbability("blocks.cauldron.fill-chances.dripstone-lava", cauldronDripstoneLavaFillChance);
     }
 
     public float shearsCanDefuseTntChance = 0.00F;
