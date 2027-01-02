@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:29:44 +0500
+Subject: [PATCH] RZMC v1.42: Recalculate map line height after shrinking a tallest glyph
+
+---
+ src/main/java/org/bukkit/map/MapFont.java | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/main/java/org/bukkit/map/MapFont.java b/src/main/java/org/bukkit/map/MapFont.java
+index cf750a2..294dd67 100644
+--- a/src/main/java/org/bukkit/map/MapFont.java
++++ b/src/main/java/org/bukkit/map/MapFont.java
+@@ -27,7 +27,14 @@ public class MapFont {
+         }
+
+-        chars.put(ch, sprite);
++        CharacterSprite previous = chars.put(ch, sprite);
+         if (sprite.getHeight() > height) {
+             height = sprite.getHeight();
++        } else if (previous != null && previous.getHeight() == height && sprite.getHeight() < height) {
++            // Only replacing a tallest glyph with a shorter one can lower the line height.
++            height = sprite.getHeight();
++            for (CharacterSprite current : chars.values()) {
++                height = Math.max(height, current.getHeight());
++                if (height == previous.getHeight()) break;
++            }
+         }
+     }
