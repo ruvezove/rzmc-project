@@ -47,3 +47,7 @@
 ## RZMC v1.40 playit v0.12
 
 - Added explicit orderly handoff from the registered control session to the standard Minecraft TCP transport, with independent game admission policy revalidation. Control registration and successful local forwarding are reported separately. Actual loopback request/response forwarding and local-connect callback passed, plus 107 plugin model assertions. No external game traffic tested.
+
+## RZMC v1.40 playit v0.13
+
+- Added owner-controlled persisted autostart (default off), separate stop agent/controller, Russian console messages and context-sensitive tab completion. Startup does not bypass the existing game admission policy. 113 plugin model assertions and local TCP forwarding test passed.

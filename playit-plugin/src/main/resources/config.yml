@@ -4,3 +4,6 @@ enabled: false
 # Additional opt-in for the reviewed experimental loopback test only.
 # This is NOT proof of policy compatibility. Core validates actual server policy.
 allow-experimental-loopback-test: false
+
+# Явный автозапуск игрового транспорта после готовности сервера.
+autostart: false

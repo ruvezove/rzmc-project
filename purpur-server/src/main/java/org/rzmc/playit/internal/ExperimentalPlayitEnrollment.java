@@ -129,7 +129,7 @@ public final class ExperimentalPlayitEnrollment {
             synchronized (this) {
                 if (this.attempt != current || current.stopped()) return;
                 // Do not use Bukkit's console logger: it may persist into the server log.
-                current.console.writer().println("Open the official Playit claim page in your own browser to approve:");
+                current.console.writer().println("Открой официальную страницу Playit в своём браузере для подтверждения:");
                 current.console.writer().println("https://playit.gg/claim/" + code);
                 current.console.writer().flush();
                 if (current.console.writer().checkError()) throw new IOException("Interactive console output unavailable");

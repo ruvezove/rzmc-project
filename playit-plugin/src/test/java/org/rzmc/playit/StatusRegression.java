@@ -170,6 +170,12 @@ public final class StatusRegression {
 
         check(registry.factories == 0 && registry.queries == 0, "load has no provider side effects");
         check(observer.status() == StatusProbe.State.DETACHED, "initial detached");
+        check(CommandSuggestions.suggest(new String[]{"auto",""}, true).isEmpty(), "unknown subcommand");
+        check(CommandSuggestions.suggest(new String[]{"autostart","t"}, true).equals(java.util.List.of("toggle")), "toggle completion");
+        check(CommandSuggestions.suggest(new String[]{"stop",""}, true).equals(java.util.List.of("agent","controller")), "separate stop completion");
+        check(CommandSuggestions.suggest(new String[]{"claim","s"}, true).equals(java.util.List.of("status")), "claim status completion");
+        check(!CommandSuggestions.suggest(new String[]{""}, false).contains("start"), "no management tab hint for readers");
+        check(CommandSuggestions.suggest(new String[]{"autostart",""}, false).equals(java.util.List.of("status")), "read-only autostart completion");
         check(observer.attachmentStatus() == StatusProbe.State.DETACHED, "initial binding detached");
         check(control.start(false, true, true, true) == StatusProbe.State.DISABLED, "disabled");
         check(control.start(true, false, true, true) == StatusProbe.State.START_BLOCKED, "no test opt-in");

@@ -7,6 +7,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.event.server.ServiceUnregisterEvent;
+import org.bukkit.event.server.ServerLoadEvent;
+import java.util.List;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 import java.util.concurrent.TimeUnit;
@@ -15,8 +17,8 @@ import org.rzmc.playit.internal.ExperimentalPlayitEnrollment;
 
 public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
     private static final String USAGE =
-        "Usage: /playit <status|transport-status|attach|detach|stop|claim|claim status|claim cancel|"
-        + "start reviewed-loopback-policy>";
+        "Команды: /playit <status|transport-status|attach|detach|claim|claim status|claim cancel|"
+        + "start|stop agent|stop controller|autostart [toggle|on|off|status]>";
 
     private StatusProbe session;
     private OwnedProviderControl<ExperimentalPlayitTunnelService> control;
@@ -48,15 +50,22 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
         if (control != null) {
             // Core stop is asynchronous: release only the provider we own.
             if (!control.close()) {
-                getLogger().warning("Playit provider cleanup request failed.");
+                getLogger().warning("Не удалось запросить остановку игрового агента Playit.");
             }
             control = null;
         }
         if (enrollment != null) {
             if (!enrollment.close()) {
-                getLogger().warning("Playit enrollment cleanup request failed.");
+                getLogger().warning("Не удалось запросить остановку контроллера Playit.");
             }
             enrollment = null;
+        }
+    }
+
+    @EventHandler
+    public void onServerLoad(ServerLoadEvent event) {
+        if (event.getType() == ServerLoadEvent.LoadType.STARTUP && getConfig().getBoolean("autostart", false)) {
+            requestGameStart(getServer().getConsoleSender());
         }
     }
 
@@ -83,7 +92,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             return false;
         }
         if (!CommandPolicy.mayView(sender)) {
-            sender.sendMessage("You do not have permission to use the Playit status adapter.");
+            sender.sendMessage("Недостаточно прав для команд Playit.");
             return true;
         }
         if (args.length == 0 || session == null || control == null || enrollment == null) {
@@ -91,27 +100,45 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             return true;
         }
 
+        if (args[0].equalsIgnoreCase("autostart")) {
+            return autostartCommand(sender, args);
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("stop")) {
+            if (!isActualLocalConsole(sender)) {
+                sender.sendMessage("Остановить агент может только локальная консоль.");
+                return true;
+            }
+            if (args[1].equalsIgnoreCase("agent")) {
+                cancelHandoff();
+                sender.sendMessage("Игровой агент: " + control.stop().name());
+            } else if (args[1].equalsIgnoreCase("controller")) {
+                sender.sendMessage("Контроллер: " + enrollment.cancel().name());
+            } else {
+                sender.sendMessage(USAGE);
+            }
+            return true;
+        }
         if (args.length == 2 && args[0].equalsIgnoreCase("claim") && args[1].equalsIgnoreCase("status")) {
-            sender.sendMessage("Playit enrollment: " + enrollment.status().name());
+            sender.sendMessage("Регистрация Playit: " + enrollment.status().name());
             return true;
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("claim") && args[1].equalsIgnoreCase("cancel")) {
             if (!isActualLocalConsole(sender)) {
-                sender.sendMessage("Only the local server console may cancel enrollment.");
+                sender.sendMessage("Отменить регистрацию может только локальная консоль.");
                 return true;
             }
-            sender.sendMessage("Playit enrollment: " + enrollment.cancel().name());
+            sender.sendMessage("Регистрация Playit: " + enrollment.cancel().name());
             return true;
         }
         if (args[0].equalsIgnoreCase("start") || args[0].equalsIgnoreCase("claim")) {
             if (!isActualLocalConsole(sender)) {
-                sender.sendMessage("Only the local server console may request an experimental action.");
+                sender.sendMessage("Запросить действие Playit может только локальная консоль.");
                 return true;
             }
             boolean claim = args[0].equalsIgnoreCase("claim");
             boolean reviewed = args.length == 2 && args[1].equals("reviewed-loopback-policy");
-            if ((!claim && !reviewed) || (claim && args.length != 1 && !reviewed)) {
-                sender.sendMessage(claim ? USAGE : "Action blocked: explicit reviewed-loopback-policy acknowledgement required.");
+            if (args.length != 1 && !reviewed) {
+                sender.sendMessage(USAGE);
                 return true;
             }
 
@@ -119,12 +146,12 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             boolean testOptIn = getConfig().getBoolean("allow-experimental-loopback-test", false);
             if (args[0].equalsIgnoreCase("claim")) {
                 if (handoff != null) {
-                    sender.sendMessage("Playit handoff is in progress.");
+                    sender.sendMessage("Идёт переключение на игровой агент.");
                     return true;
                 }
                 EnrollmentControl.State state = enrollment.claim((ConsoleCommandSender) sender,
                     enabled, testOptIn, true, TestPolicy.enrollmentEligible(getServer()), control.canBeginEnrollment());
-                sender.sendMessage("Playit enrollment: " + state.name());
+                sender.sendMessage("Регистрация Playit: " + state.name());
             } else {
                 requestGameStart(sender);
             }
@@ -136,25 +163,25 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             return true;
         }
         if (args[0].equalsIgnoreCase("claim-status")) {
-            sender.sendMessage("Playit enrollment: " + enrollment.status().name());
+            sender.sendMessage("Регистрация Playit: " + enrollment.status().name());
             return true;
         }
         if (args[0].equalsIgnoreCase("cancel-claim")) {
             if (!isActualLocalConsole(sender)) {
-                sender.sendMessage("Only the local server console may cancel enrollment.");
+                sender.sendMessage("Отменить регистрацию может только локальная консоль.");
                 return true;
             }
-            sender.sendMessage("Playit enrollment: " + enrollment.cancel().name());
+            sender.sendMessage("Регистрация Playit: " + enrollment.cancel().name());
             return true;
         }
 
         StatusProbe.State state;
         if (args[0].equalsIgnoreCase("status")) {
-            sender.sendMessage("Playit core link: " + session.attachmentStatus().name());
+            sender.sendMessage("Связь с ядром Playit: " + session.attachmentStatus().name());
             return true;
         } else if (args[0].equalsIgnoreCase("transport-status")) {
             if (handoff != null) {
-                sender.sendMessage("Playit adapter: HANDOFF_PENDING");
+                sender.sendMessage("Игровой транспорт Playit: HANDOFF_PENDING");
                 return true;
             }
             state = session.status();
@@ -164,7 +191,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             state = session.detach();
         } else if (args[0].equalsIgnoreCase("stop")) {
             if (!isActualLocalConsole(sender)) {
-                sender.sendMessage("Only the local server console may request a provider stop.");
+                sender.sendMessage("Остановить игровой агент может только локальная консоль.");
                 return true;
             }
             cancelHandoff();
@@ -173,18 +200,54 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             sender.sendMessage(USAGE);
             return true;
         }
-        sender.sendMessage("Playit adapter (provider-reported only): " + state.name());
+        sender.sendMessage("Игровой транспорт Playit: " + state.name());
         return true;
+    }
+
+    private boolean autostartCommand(CommandSender sender, String[] args) {
+        if (args.length > 2) {
+            sender.sendMessage(USAGE);
+            return true;
+        }
+        String option = args.length == 1 ? "toggle" : args[1].toLowerCase(java.util.Locale.ROOT);
+        boolean current = getConfig().getBoolean("autostart", false);
+        if ("status".equals(option)) {
+            sender.sendMessage("Автозапуск: " + (current ? "ВКЛЮЧЁН" : "ВЫКЛЮЧЕН"));
+            return true;
+        }
+        if (!isActualLocalConsole(sender)) {
+            sender.sendMessage("Изменить автозапуск может только локальная консоль.");
+            return true;
+        }
+        boolean next;
+        switch (option) {
+            case "toggle" -> next = !current;
+            case "on" -> next = true;
+            case "off" -> next = false;
+            default -> { sender.sendMessage(USAGE); return true; }
+        }
+        getConfig().set("autostart", next);
+        saveConfig();
+        sender.sendMessage("Автозапуск: " + (next ? "ВКЛЮЧЁН" : "ВЫКЛЮЧЕН"));
+        if (next && !current) requestGameStart(sender);
+        if (!next) cancelHandoff();
+        return true;
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (!CommandPolicy.mayView(sender)) return List.of();
+        return CommandSuggestions.suggest(args, isActualLocalConsole(sender));
     }
 
     /** Control session is stopped first; actual game policy is rechecked before starting. */
     private void requestGameStart(CommandSender sender) {
         if (!gameStartAllowed()) {
-            sender.sendMessage("Playit adapter: START_BLOCKED");
+            sender.sendMessage("Игровой транспорт Playit: START_BLOCKED");
             return;
         }
         if (handoff != null) {
-            sender.sendMessage("Playit adapter: HANDOFF_PENDING");
+            sender.sendMessage("Игровой транспорт Playit: HANDOFF_PENDING");
             return;
         }
         if (enrollment.canStartTransport()) {
@@ -193,24 +256,24 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
         }
         EnrollmentControl.State state = enrollment.status();
         if (state != EnrollmentControl.State.CONTROL_REGISTERED && state != EnrollmentControl.State.CONTROL_CONNECTING) {
-            sender.sendMessage("Playit adapter: START_BLOCKED_ENROLLMENT_BUSY");
+            sender.sendMessage("Игровой транспорт Playit: START_BLOCKED_ENROLLMENT_BUSY");
             return;
         }
         if (enrollment.cancel() != EnrollmentControl.State.CANCEL_REQUESTED) {
-            sender.sendMessage("Playit adapter: HANDOFF_FAILED");
+            sender.sendMessage("Игровой транспорт Playit: HANDOFF_FAILED");
             return;
         }
         final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
         handoff = getServer().getScheduler().runTaskTimer(this, () -> {
             if (!gameStartAllowed() || System.nanoTime() >= deadline) {
                 cancelHandoff();
-                sender.sendMessage("Playit adapter: HANDOFF_BLOCKED_OR_TIMED_OUT");
+                sender.sendMessage("Игровой транспорт Playit: HANDOFF_BLOCKED_OR_TIMED_OUT");
             } else if (enrollment.canStartTransport()) {
                 cancelHandoff();
                 startGameNow(sender);
             }
         }, 1L, 20L);
-        sender.sendMessage("Playit adapter: HANDOFF_PENDING");
+        sender.sendMessage("Игровой транспорт Playit: HANDOFF_PENDING");
     }
 
     private boolean gameStartAllowed() {
@@ -222,7 +285,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
 
     private void startGameNow(CommandSender sender) {
         if (!gameStartAllowed()) {
-            sender.sendMessage("Playit adapter: START_BLOCKED");
+            sender.sendMessage("Игровой транспорт Playit: START_BLOCKED");
             return;
         }
         StatusProbe.State state = control.start(true, true, true, true);
@@ -230,7 +293,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
                 (state == StatusProbe.State.START_BLOCKED && control.hasOwnedProvider())) {
             session.attach();
         }
-        sender.sendMessage("Playit adapter (provider-reported only): " + state.name());
+        sender.sendMessage("Игровой транспорт Playit: " + state.name());
     }
 
     private void cancelHandoff() {
