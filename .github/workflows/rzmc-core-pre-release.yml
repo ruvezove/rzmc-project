@@ -12,6 +12,7 @@ on:
       - 'gradle.properties'
       - 'changelog.md'
       - '.github/workflows/rzmc-core-pre-release.yml'
+      - '.github/scripts/core-release-notes.py'
   workflow_dispatch:
 
 permissions:
@@ -29,9 +30,11 @@ jobs:
     outputs:
       version: ${{ steps.package.outputs.version }}
       tag: ${{ steps.package.outputs.tag }}
+      publish: ${{ steps.notes.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify core-only branch
         shell: bash
@@ -41,6 +44,9 @@ jobs:
             echo "::error::Playit files are not part of the standalone core branch."
             exit 1
           fi
+      - name: Generate release notes from the previous tag
+        id: notes
+        run: python3 .github/scripts/core-release-notes.py
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -56,20 +62,12 @@ jobs:
         run: ./gradlew createPaperclipJar --no-daemon --stacktrace
       - name: Package release assets
         id: package
+        env:
+          VERSION: ${{ steps.notes.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          version="$(python3 - <<'PY'
-          import re
-          from pathlib import Path
-          text = Path('changelog.md').read_text(encoding='utf-8')
-          versions = re.findall(r'\*\*RZMC v(\d+)\.(\d+)\*\*', text)
-          if not versions:
-              raise SystemExit('No RZMC version in changelog.md')
-          major, minor = max((int(a), int(b)) for a, b in versions)
-          print(f"{major}.{minor:02d}")
-          PY
-          )"
+          version="$VERSION"
           short_sha="${GITHUB_SHA:0:12}"
           tag="v26.3-rzmc-v${version}-${short_sha}"
           mkdir -p dist
@@ -92,7 +90,7 @@ jobs:
 
   pre-release:
     needs: build
-    if: github.repository == 'ruvezove/rzmc-project' && github.ref == 'refs/heads/v26.3' && needs.build.result == 'success'
+    if: github.repository == 'ruvezove/rzmc-project' && github.ref == 'refs/heads/v26.3' && needs.build.result == 'success' && needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -121,5 +119,5 @@ jobs:
           gh release create "$TAG" "$expected" "$expected.sha256" \
             --target "$GITHUB_SHA" \
             --title "v26.3 - RZMC v$VERSION" \
-            --notes-file changelog.md \
+            --notes-file release-notes.md \
             --prerelease --latest=false
