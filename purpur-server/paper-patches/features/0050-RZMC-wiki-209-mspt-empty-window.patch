@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:29:43 +0500
+Subject: [PATCH] BugFix v1.09: Distinguish missing MSPT samples from measured zero
+
+---
+ src/main/java/io/papermc/paper/command/PaperMSPTCommand.java | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java b/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java
+index 523e125..7331d15 100644
+--- a/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java
++++ b/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java
+@@ -84,9 +84,13 @@ public class PaperMSPTCommand {
+     private static List<Component> eval(TickData tickData) {
+         long targetNanos = MinecraftServer.getServer().tickRateManager().nanosecondsPerTick();
+         TickData.TickReportData reportData = tickData.generateTickReport(null, System.nanoTime(), targetNanos);
+-        double avgD = reportData == null ? 0.0 : reportData.timePerTickData().segmentAll().average() * 1.0E-6D;
+-        double minD = reportData == null ? 0.0 : reportData.timePerTickData().segmentAll().least() * 1.0E-6D;
+-        double maxD = reportData == null ? 0.0 : reportData.timePerTickData().segmentAll().greatest() * 1.0E-6D;
++        if (reportData == null) {
++            final Component unavailable = text("N/A", GRAY);
++            return List.of(unavailable, unavailable, unavailable);
++        }
++        double avgD = reportData.timePerTickData().segmentAll().average() * 1.0E-6D;
++        double minD = reportData.timePerTickData().segmentAll().least() * 1.0E-6D;
++        double maxD = reportData.timePerTickData().segmentAll().greatest() * 1.0E-6D;
+         double budgetMillis = targetNanos * 1.0E-6D;
+         return Arrays.asList(getColor(avgD, budgetMillis), getColor(minD, budgetMillis), getColor(maxD, budgetMillis));
+     }
