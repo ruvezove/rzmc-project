@@ -7,6 +7,8 @@ import io.netty.channel.*;
 import io.netty.channel.epoll.EpollSocketChannel;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
+import io.netty.util.ReferenceCountUtil;
+import org.slf4j.Logger;
 
 import java.net.InetSocketAddress;
 
@@ -23,6 +25,7 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
 
     @Override
     public void receivedConnection(InetSocketAddress localAddress, InetSocketAddress remoteAddress, SocketChannel channel) {
+        channel.config().setAutoRead(false);
         channel.pipeline().addLast(new PlayitBoundHandler());
     }
 
@@ -33,6 +36,34 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
 
     @Override
     public void tunnelUpdated(AgentTunnel tunnel) {
+    }
+
+    // RZMC - transfer ownership once, and stop the pair if a write cannot complete.
+    static void forwardRead(ChannelHandlerContext ctx, Channel peer, Object msg, Logger logger) {
+        if (peer == null || !peer.isActive()) {
+            ReferenceCountUtil.release(msg);
+            ctx.close();
+            if (peer != null) peer.close();
+            return;
+        }
+        peer.writeAndFlush(msg).addListener(result -> {
+            if (result.isSuccess()) {
+                if (ctx.channel().isActive()) ctx.read();
+            } else {
+                logger.error("Error forwarding TCP data", result.cause());
+                ctx.close();
+                peer.close();
+            }
+        });
+    }
+
+    private static void closePeer(Channel peer) {
+        if (peer == null) return;
+        if (peer.isActive()) {
+            peer.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
+        } else {
+            peer.close();
+        }
     }
 
     private class LocalBoundHandler extends ChannelInboundHandlerAdapter {
@@ -49,28 +80,20 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
 
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object msg) {
-            toPlayit.writeAndFlush(msg).addListener(it -> {
-                if (it.isSuccess()) {
-                    ctx.channel().read();
-                } else {
-                    agent.logger.error("Error forwarding with LocalBoundHandler", it.cause());
-                    toPlayit.close();
-                }
-            });
+            forwardRead(ctx, toPlayit, msg, agent.logger);
         }
 
         @Override
         public void channelInactive(ChannelHandlerContext ctx) {
-            if (toPlayit.isActive()) {
-                toPlayit.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
-            }
+            closePeer(toPlayit);
+            ctx.fireChannelInactive();
         }
 
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
-            super.exceptionCaught(ctx, cause);
             agent.logger.error("Error on LocalBoundHandler", cause);
-            this.channelInactive(ctx);
+            ctx.close();
+            toPlayit.close();
         }
     }
 
@@ -79,6 +102,7 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
 
         @Override
         public void channelActive(ChannelHandlerContext ctx) {
+            if (toLocal != null) return;
             var fut = new Bootstrap()
                     .group(agent.group)
                     .channel(agent.epoll ? EpollSocketChannel.class : NioSocketChannel.class)
@@ -90,40 +114,32 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
             toLocal = (SocketChannel) fut.channel();
             fut.addListener(it -> {
                 if (it.isSuccess()) {
-                    ctx.channel().read();
+                    if (ctx.channel().isActive()) ctx.read();
+                    else fut.channel().close();
                 } else {
                     agent.logger.error("Error opening localbound channel", it.cause());
-                    ctx.channel().close();
+                    ctx.close();
+                    fut.channel().close();
                 }
             });
         }
 
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object msg) {
-            if (toLocal.isActive()) {
-                toLocal.writeAndFlush(msg).addListener(it -> {
-                    if (it.isSuccess()) {
-                        ctx.channel().read();
-                    } else {
-                        agent.logger.error("Error forwarding with PlayitBoundHandler", it.cause());
-                        ((ChannelFuture) it).channel().close();
-                    }
-                });
-            }
+            forwardRead(ctx, toLocal, msg, agent.logger);
         }
 
         @Override
         public void channelInactive(ChannelHandlerContext ctx) {
-            if (toLocal.isActive()) {
-                toLocal.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
-            }
+            closePeer(toLocal);
+            ctx.fireChannelInactive();
         }
 
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
-            super.exceptionCaught(ctx, cause);
             agent.logger.error("Error on PlayitBoundHandler", cause);
-            this.channelInactive(ctx);
+            ctx.close();
+            if (toLocal != null) toLocal.close();
         }
     }
 }

@@ -1,13 +1,17 @@
 # Playit integration changelog
 
-## playit-alpha.1 (base RZMC v1.40)
+## RZMC v1.40 playit v0.01
 
 - Imported the pinned MIT-licensed Java transport source for experimental compatibility evaluation. No active provider, remote registration, or network startup.
 
-## playit-alpha.2 (base RZMC v1.40)
+## RZMC v1.40 playit v0.02
 
 - Added opt-in Minecraft Java TCP-only transport mode, without custom routes or automatic remote tunnel creation. Enabled TCP_NODELAY and SO_KEEPALIVE on both TCP connections. Source compilation with Java 25 passed.
 
-## playit-alpha.3 (base RZMC v1.40)
+## RZMC v1.40 playit v0.03
 
 - Added optional core service for explicit, owner-controlled lifecycle of the Minecraft TCP-only transport on an isolated online-mode, whitelisted loopback test server. Status remains unverified pending end-to-end gameplay. No automatic startup or account enrollment. Java 25 compile and 29 isolated policy checks passed.
+
+## RZMC v1.40 playit v0.04
+
+- Coordinate both TCP endpoints before application data forwarding; release unforwarded buffers and close both halves on an ordinary terminal failure. 17 isolated Netty checks passed.
