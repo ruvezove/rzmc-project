@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:34:59 +0500
+Subject: [PATCH] RZMC v1.48: Read legacy Paper daylight flags when upgrading mobs
+
+---
+ net/minecraft/world/entity/LivingEntity.java | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 2c0b98f..3b04901 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -951,6 +951,12 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             } // Paper - The sleeping pos will always also set the actual pos, so a desync suggests something is wrong
+         }, this::clearSleepingPos);
+         input.read("Brain", Brain.Packed.CODEC).ifPresent(packedBrain -> this.brain = this.makeBrain(packedBrain));
++        // Older Paper saves stored this setting on these three mob families.
++        if (this instanceof net.minecraft.world.entity.monster.zombie.Zombie
++            || this instanceof net.minecraft.world.entity.monster.skeleton.AbstractSkeleton
++            || this instanceof net.minecraft.world.entity.monster.Phantom) {
++            this.shouldBurnInDay = input.getBooleanOr("Paper.ShouldBurnInDay", this.shouldBurnInDay);
++        }
+         this.shouldBurnInDay = input.getBooleanOr("Purpur.ShouldBurnInDay", this.shouldBurnInDay); // Purpur - API for any mob to burn daylight
+         this.lastHurtByPlayer = EntityReference.read(input, "last_hurt_by_player");
+         this.lastHurtByPlayerMemoryTime = input.getIntOr("last_hurt_by_player_memory_time", 0);
