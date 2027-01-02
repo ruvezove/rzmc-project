@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:55:27 +0500
+Subject: [PATCH] RZMC v1.66: Keep a retained Bad Omen active while drinking milk
+
+---
+ net/minecraft/world/entity/LivingEntity.java                        | 6 ++++++
+ .../item/consume_effects/ClearAllStatusEffectsConsumeEffect.java    | 2 +-
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 3b04901..279791b 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -1135,6 +1135,10 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         return this.removeAllEffects(org.bukkit.event.entity.EntityPotionEffectEvent.Cause.UNKNOWN);
+     }
+     public boolean removeAllEffects(EntityPotionEffectEvent.Cause cause) {
++        return this.removeAllEffectsExcept(cause, null);
++    }
++
++    public boolean removeAllEffectsExcept(EntityPotionEffectEvent.Cause cause, @Nullable MobEffectInstance retained) {
+         // CraftBukkit end
+         if (this.level().isClientSide()) {
+             return false;
+@@ -1149,6 +1153,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         Iterator<MobEffectInstance> iterator = this.activeEffects.values().iterator();
+         while (iterator.hasNext()) {
+             MobEffectInstance effect = iterator.next();
++            if (effect == retained) continue;
+             if (cause == EntityPotionEffectEvent.Cause.MILK && !this.level().purpurConfig.milkClearsBeneficialEffects && effect.getEffect().value().isBeneficial()) continue; // Purpur - Milk Keeps Beneficial Effects
+             EntityPotionEffectEvent event = CraftEventFactory.callEntityPotionEffectChangeEvent(this, effect, null, cause, EntityPotionEffectEvent.Action.CLEARED);
+             if (event.isCancelled()) {
+@@ -1159,6 +1164,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             toRemove.add(effect);
+         }
+
++        if (retained != null && toRemove.isEmpty()) return false;
+         this.onEffectsRemoved(toRemove);
+         return !toRemove.isEmpty();
+         // CraftBukkit end
+diff --git a/net/minecraft/world/item/consume_effects/ClearAllStatusEffectsConsumeEffect.java b/net/minecraft/world/item/consume_effects/ClearAllStatusEffectsConsumeEffect.java
+index 0c3db09..271c273 100644
+--- a/net/minecraft/world/item/consume_effects/ClearAllStatusEffectsConsumeEffect.java
++++ b/net/minecraft/world/item/consume_effects/ClearAllStatusEffectsConsumeEffect.java
+@@ -23,7 +23,7 @@ public record ClearAllStatusEffectsConsumeEffect() implements ConsumeEffect {
+         // Purpur start - Option to toggle milk curing bad omen
+         net.minecraft.world.effect.MobEffectInstance badOmen = user.getEffect(net.minecraft.world.effect.MobEffects.BAD_OMEN);
+         if (!level.purpurConfig.milkCuresBadOmen && stack.is(net.minecraft.world.item.Items.MILK_BUCKET) && badOmen != null) {
+-            return user.removeAllEffects(cause) && user.addEffect(badOmen);
++            return user.removeAllEffectsExcept(cause, badOmen);
+         }
+         // Purpur end - Option to toggle milk curing bad omen
+         return user.removeAllEffects(cause);
