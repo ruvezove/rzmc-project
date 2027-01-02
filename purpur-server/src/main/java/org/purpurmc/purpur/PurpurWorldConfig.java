@@ -283,7 +283,7 @@ public class PurpurWorldConfig {
     public boolean entitySharedRandom = true;
     private void entitySettings() {
         entityLifeSpan = getInt("gameplay-mechanics.entity-lifespan", entityLifeSpan);
-        entityLeftHandedChance = (float) getDouble("gameplay-mechanics.entity-left-handed-chance", entityLeftHandedChance);
+        entityLeftHandedChance = (float) getProbability("gameplay-mechanics.entity-left-handed-chance", entityLeftHandedChance);
         entitySharedRandom = getBoolean("settings.entity.shared-random", entitySharedRandom);
     }
 
