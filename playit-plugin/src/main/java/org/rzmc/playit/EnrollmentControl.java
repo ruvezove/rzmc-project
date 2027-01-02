@@ -5,7 +5,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import org.bukkit.command.ConsoleCommandSender;
 
-/** Explicitly requested, owned experimental enrollment; never opens a transport. */
+/** Explicitly requested, owned enrollment; never opens a transport. */
 final class EnrollmentControl<T> {
     enum State {
         DISABLED, NO_ENROLLMENT, CLAIM_REQUESTED, CLAIM_BLOCKED, TRANSPORT_BUSY,
@@ -187,7 +187,7 @@ final class EnrollmentControl<T> {
     }
 
     private static boolean isTerminal(State state) {
-        // Contract of the pinned experimental core: only these states mean no
+        // Contract of the pinned core: only these states mean no
         // enrollment attempt remains. Unknown data fails closed.
         return state == State.IDLE || state == State.KEY_PRESENT || state == State.BLOCKED || state == State.ACCEPTED
             || state == State.STOPPED || state == State.ERROR || state == State.REJECTED

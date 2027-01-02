@@ -17,7 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.helpers.NOPLogger;
 
 /**
- * Experimental native provider for the restricted, pre-provisioned Minecraft-only companion mode.
+ * Native provider for the restricted, pre-provisioned Minecraft-only companion mode.
  * Created disabled, and never claims end-to-end readiness from a vendor address/status callback.
  */
 public final class ExperimentalPlayitTunnelService implements PlayitTunnelService {
@@ -41,7 +41,7 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
     }
 
     /**
-     * Trusted owner-controlled, experimental-polygon entry point. The second argument is a
+     * Trusted owner-controlled, local test-server entry point. The second argument is a
      * reviewed owner acknowledgement of loopback identity policy, not an automatic certification.
      * Returns true only when a background attempt was queued; it is not a readiness result.
      */
@@ -69,7 +69,7 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
         this.attempt = next;
         this.state = State.STARTING;
         try {
-            Thread.ofVirtual().name("RZMC-Playit-experimental").start(() -> runAttempt(next));
+            Thread.ofVirtual().name("RZMC-Playit-transport").start(() -> runAttempt(next));
             return true;
         } catch (RuntimeException unavailable) {
             this.attempt = null;

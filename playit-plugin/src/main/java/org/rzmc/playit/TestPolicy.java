@@ -2,7 +2,7 @@ package org.rzmc.playit;
 
 import org.bukkit.Server;
 
-/** Experimental local test policy only; core revalidates independently. */
+/** Local transport admission policy; core revalidates independently. */
 final class TestPolicy {
     private TestPolicy() {}
 

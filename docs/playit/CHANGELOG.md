@@ -2,7 +2,7 @@
 
 ## RZMC v1.40 playit v0.01
 
-- Imported the pinned MIT-licensed Java transport source for experimental compatibility evaluation. No active provider, remote registration, or network startup.
+- Imported the pinned MIT-licensed Java transport source for compatibility evaluation. No active provider, remote registration, or network startup.
 
 ## RZMC v1.40 playit v0.02
 

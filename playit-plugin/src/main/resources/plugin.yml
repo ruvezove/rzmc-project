@@ -3,11 +3,11 @@ version: '0.16-SNAPSHOT'
 main: org.rzmc.playit.PlayitStatusPlugin
 api-version: '26.3'
 softdepend: [AuthMe]
-description: Explicit experimental RZMC-owned Playit service management
+description: RZMC Playit service management
 commands:
   playit:
     aliases: [rzmc-playit]
-    description: Status, explicit experimental service requests or enrollment requests
+    description: Status, transport lifecycle and agent enrollment
     usage: /playit <status|transport-status|claim|claim status|claim cancel|start|stop agent|stop controller|rmkey|autostart>
     permission: rzmc.playit.status
 permissions:
