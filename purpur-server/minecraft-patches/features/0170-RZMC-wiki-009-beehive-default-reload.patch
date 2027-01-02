@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:34:56 +0500
+Subject: [PATCH] RZMC v1.44: Read the current beehive capacity for new hives
+
+---
+ net/minecraft/world/level/block/entity/BeehiveBlockEntity.java | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/net/minecraft/world/level/block/entity/BeehiveBlockEntity.java b/net/minecraft/world/level/block/entity/BeehiveBlockEntity.java
+index f34f1fe..141c489 100644
+--- a/net/minecraft/world/level/block/entity/BeehiveBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BeehiveBlockEntity.java
+@@ -86,7 +86,7 @@ public class BeehiveBlockEntity extends BlockEntity {
+     public static final int MIN_OCCUPATION_TICKS_NECTARLESS = 600;
+     private List<BeehiveBlockEntity.BeeData> stored = Lists.newArrayList();
+     public @Nullable BlockPos savedFlowerPos;
+-    public int maxBees = MAX_OCCUPANTS; // CraftBukkit - allow setting max amount of bees a hive can hold
++    public int maxBees = org.purpurmc.purpur.PurpurConfig.beeInsideBeeHive; // CraftBukkit - allow setting max amount of bees a hive can hold
+
+     public BeehiveBlockEntity(final BlockPos worldPosition, final BlockState blockState) {
+         super(BlockEntityTypes.BEEHIVE, worldPosition, blockState);
+@@ -366,7 +366,7 @@ public class BeehiveBlockEntity extends BlockEntity {
+         this.stored = Lists.newArrayList(); // CraftBukkit - SPIGOT-7790: create new copy (may be modified in physics event triggered by honey change)
+         input.read("bees", BeehiveBlockEntity.Occupant.LIST_CODEC).orElse(List.of()).forEach(this::storeBee);
+         this.savedFlowerPos = input.read("flower_pos", BlockPos.CODEC).orElse(null);
+-        this.maxBees = input.getIntOr("Bukkit.MaxEntities", MAX_OCCUPANTS); // Paper - persist max bukkit occupants
++        this.maxBees = input.getIntOr("Bukkit.MaxEntities", org.purpurmc.purpur.PurpurConfig.beeInsideBeeHive); // Paper - persist max bukkit occupants
+     }
+
+     @Override
