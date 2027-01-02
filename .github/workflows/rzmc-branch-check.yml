@@ -34,9 +34,32 @@ jobs:
             git rev-list --left-right --count "$base...$target"
             printf '```\n'
           } >> "$GITHUB_STEP_SUMMARY"
-          if git merge-tree --write-tree "$target" "$base" >"$RUNNER_TEMP/merge-result.txt" 2>&1; then
+          set +e
+          git merge-tree --write-tree --name-only --no-messages "$target" "$base" >"$RUNNER_TEMP/merge-result.txt" 2>"$RUNNER_TEMP/merge-errors.txt"
+          result=$?
+          set -e
+          if [[ "$result" == 0 ]]; then
             echo 'No merge conflicts detected. No branches were modified.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo '::error::Merge compatibility check failed or conflicts exist; no branches were modified.'
+            exit 0
+          fi
+          if [[ "$result" != 1 ]]; then
+            echo '::error::Merge comparison could not complete.'
             exit 1
           fi
+          mapfile -t conflicts < <(tail -n +2 "$RUNNER_TEMP/merge-result.txt" | sed '/^$/d')
+          if [[ "${#conflicts[@]}" == 0 ]]; then
+            echo '::error::No reliable conflict paths were returned.'
+            exit 1
+          fi
+          for path in "${conflicts[@]}"; do
+            case "$path" in
+              README.md|changelog.md|anticheats.md) ;;
+              *)
+                echo "::error::Source or other unexpected merge conflict: $path"
+                exit 1
+                ;;
+            esac
+          done
+          echo '::warning::Only branch-specific documentation conflicts were detected. Actual merging would require preserving the appropriate branch documents.'
+          printf 'Branch-specific documentation conflicts (not merged):\n' >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- %s\n' "${conflicts[@]}" >> "$GITHUB_STEP_SUMMARY"
