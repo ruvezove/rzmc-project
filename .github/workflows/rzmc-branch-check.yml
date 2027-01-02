@@ -1,0 +1,42 @@
+name: RZMC branch compatibility check
+
+on:
+  push:
+    branches: [v26.3]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'ruvezove/rzmc-project' && github.ref == 'refs/heads/v26.3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check one-way merge compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin refs/heads/v26.3-playit_gg:refs/remotes/origin/v26.3-playit_gg
+          base="$GITHUB_SHA"
+          target=refs/remotes/origin/v26.3-playit_gg
+          git merge-base "$base" "$target" >/dev/null
+          {
+            echo '## v26.3 → v26.3-playit_gg'
+            echo
+            echo 'Commits unique to the base / target:'
+            printf '\n```\n'
+            git rev-list --left-right --count "$base...$target"
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if git merge-tree --write-tree "$target" "$base" >"$RUNNER_TEMP/merge-result.txt" 2>&1; then
+            echo 'No merge conflicts detected. No branches were modified.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '::error::Merge compatibility check failed or conflicts exist; no branches were modified.'
+            exit 1
+          fi
