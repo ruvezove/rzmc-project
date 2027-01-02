@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:44:40 +0500
+Subject: [PATCH] RZMC v1.63: Keep the natural Toast rabbit name literal
+
+---
+ net/minecraft/world/entity/animal/rabbit/Rabbit.java | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/net/minecraft/world/entity/animal/rabbit/Rabbit.java b/net/minecraft/world/entity/animal/rabbit/Rabbit.java
+index d976a02..960c136 100644
+--- a/net/minecraft/world/entity/animal/rabbit/Rabbit.java
++++ b/net/minecraft/world/entity/animal/rabbit/Rabbit.java
+@@ -531,5 +531,5 @@ public class Rabbit extends Animal {
+         // Purpur start - Special mobs naturally spawn
+         if (variant != Variant.EVIL && level.getLevel().purpurConfig.rabbitNaturalToast > 0D && random.nextDouble() <= level.getLevel().purpurConfig.rabbitNaturalToast) {
+-            setCustomName(Component.translatable("Toast"));
++            setCustomName(Component.literal("Toast"));
+         }
+         // Purpur end - Special mobs naturally spawn
