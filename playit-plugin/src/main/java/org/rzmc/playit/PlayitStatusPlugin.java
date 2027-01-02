@@ -83,6 +83,10 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onPluginDisable(PluginDisableEvent event) {
+        if ("AuthMe".equals(event.getPlugin().getName()) && !getServer().getOnlineMode() && control != null) {
+            cancelHandoff();
+            control.stop();
+        }
         if (session != null) {
             session.ownerDisabled(event.getPlugin());
         }
@@ -298,6 +302,9 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
     private void requestGameStart(CommandSender sender) {
         if (!gameStartAllowed()) {
             sender.sendMessage("Игровой транспорт Playit: START_BLOCKED");
+            if (!getServer().getOnlineMode() && !ExperimentalPlayitTunnelService.gameAdmissionReady(getServer())) {
+                sender.sendMessage("Offline-mode: требуется активный AuthMe и зарегистрированный игрок из белого списка.");
+            }
             return;
         }
         if (handoff != null) {

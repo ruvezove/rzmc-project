@@ -1,7 +1,8 @@
 name: RZMCPlayitStatus
-version: '0.14-SNAPSHOT'
+version: '0.15-SNAPSHOT'
 main: org.rzmc.playit.PlayitStatusPlugin
 api-version: '26.3'
+softdepend: [AuthMe]
 description: Explicit experimental RZMC-owned Playit service management
 commands:
   playit:

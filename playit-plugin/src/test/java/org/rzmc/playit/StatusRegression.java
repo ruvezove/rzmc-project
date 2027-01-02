@@ -153,6 +153,11 @@ public final class StatusRegression {
                 case "getIp" -> ip;
                 case "getPort" -> port;
                 case "isStopping" -> stopping;
+                case "getPluginManager" -> Proxy.newProxyInstance(StatusRegression.class.getClassLoader(),
+                    new Class<?>[] {org.bukkit.plugin.PluginManager.class}, (m, called, values) -> {
+                        if ("getPlugin".equals(called.getName())) return null;
+                        throw new AssertionError("unexpected AuthMe discovery call");
+                    });
                 default -> throw new AssertionError("unexpected policy call");
             });
     }

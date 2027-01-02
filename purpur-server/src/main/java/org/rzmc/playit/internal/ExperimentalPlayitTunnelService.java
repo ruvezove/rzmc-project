@@ -35,6 +35,11 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
         return new ExperimentalPlayitTunnelService(server);
     }
 
+    /** Independently verify native online authentication or pinned, mandatory AuthMe admission. */
+    public static boolean gameAdmissionReady(Server server) {
+        return server.getOnlineMode() || OfflineAuthMeAdmission.ready(server, true);
+    }
+
     /**
      * Trusted owner-controlled, experimental-polygon entry point. The second argument is a
      * reviewed owner acknowledgement of loopback identity policy, not an automatic certification.
@@ -50,7 +55,7 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
         }
         int port = this.server.getPort();
         if (!MinecraftOnlyStartPolicy.allows(explicitlyEnabled, loopbackPolicyVerified,
-                this.server.getOnlineMode(), this.server.hasWhitelist(), this.server.isWhitelistEnforced(),
+                gameAdmissionReady(this.server), this.server.hasWhitelist(), this.server.isWhitelistEnforced(),
                 this.server.isStopping(), this.server.getIp(), port)) {
             this.state = State.BLOCKED;
             return false;
@@ -209,7 +214,7 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
 
         void clearKey() { this.key = null; }
         @Override public Logger getLogger() { return NOPLogger.NOP_LOGGER; }
-        @Override public String getVersion() { return "RZMC-experimental"; }
+        @Override public String getVersion() { return "0.1.2-rzmc.15"; }
         @Override public String getAgentKey() { return this.key; }
         @Override public void writeAgentKey(String ignored) throws IOException {
             throw new IOException("Automatic enrollment is disabled");
@@ -225,7 +230,8 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
         @Override
         public void newMinecraftConnection(InetSocketAddress peer, SocketChannel channel) {
             ForwardingSocketCompatLayer layer = this.forwarding;
-            if (!this.current.accepting || layer == null) {
+            if (!this.current.accepting || layer == null
+                    || (!server.getOnlineMode() && !OfflineAuthMeAdmission.ready(server, false))) {
                 channel.close();
                 return;
             }

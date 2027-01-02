@@ -57,3 +57,7 @@
 ## RZMC v1.40 playit v0.14
 
 - Added local-console /playit rmkey to stop active sessions and remove the local agent credential without deleting remote tunnels. Source-only change; build and runtime verification pending.
+
+## RZMC v1.40 playit v0.15
+
+- Added optional offline-mode admission with the pinned AuthMe Reloaded release, mandatory password authentication and live configuration checks. Public forwarding remains unavailable until the local test account is provisioned and required security settings are active. Standard online-mode is unchanged. Paperclip and plugin builds passed; 117 isolated regression assertions passed. Authenticated external gameplay has not yet been verified.
