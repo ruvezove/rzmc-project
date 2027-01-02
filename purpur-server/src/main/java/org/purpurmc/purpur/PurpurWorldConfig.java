@@ -3603,9 +3603,12 @@ public class PurpurWorldConfig {
         }
         wolfMaxHealth = getDouble("mobs.wolf.attributes.max_health", wolfMaxHealth);
         wolfScale = Mth.clamp(getDouble("mobs.wolf.attributes.scale", wolfScale), 0.0625D, 16.0D);
+        final String collarColor = getString("mobs.wolf.default-collar-color", wolfDefaultCollarColor.name());
         try {
-            wolfDefaultCollarColor = DyeColor.valueOf(getString("mobs.wolf.default-collar-color", wolfDefaultCollarColor.name()));
-        } catch (IllegalArgumentException ignore) {
+            wolfDefaultCollarColor = DyeColor.valueOf(collarColor.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException invalid) {
+            PurpurConfig.log(Level.WARNING, "Unknown mobs.wolf.default-collar-color in " + worldName
+                + ". Expected " + java.util.Arrays.toString(DyeColor.values()) + ", using RED");
             wolfDefaultCollarColor = DyeColor.RED;
         }
         wolfMilkCuresRabies = getBoolean("mobs.wolf.milk-cures-rabid-wolves", wolfMilkCuresRabies);
