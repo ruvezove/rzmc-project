@@ -10,6 +10,7 @@ import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.bukkit.Server;
 import org.rzmc.playit.api.PlayitTunnelService;
 import org.slf4j.Logger;
@@ -20,7 +21,7 @@ import org.slf4j.helpers.NOPLogger;
  * Created disabled, and never claims end-to-end readiness from a vendor address/status callback.
  */
 public final class ExperimentalPlayitTunnelService implements PlayitTunnelService {
-    private enum State { DISABLED, STARTING, UNVERIFIED, STOPPING, STOPPED, ERROR, BLOCKED }
+    private enum State { DISABLED, STARTING, CONNECTING, TUNNEL_REGISTERED, FORWARDING, UNVERIFIED, STOPPING, STOPPED, ERROR, BLOCKED }
     private final Server server;
     private volatile State state = State.DISABLED;
     private Attempt attempt;
@@ -96,8 +97,21 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
 
     private synchronized boolean beginRun(Attempt current) {
         if (this.attempt != current || current.stopped()) return false;
-        current.accepting = true;
+        this.state = State.CONNECTING;
         return true;
+    }
+
+    private synchronized void registered(Attempt current) {
+        if (this.attempt != current || current.stopped()) return;
+        current.accepting = true;
+        if (current.registered.getCount() != 0) {
+            this.state = State.TUNNEL_REGISTERED;
+            current.registered.countDown();
+        }
+    }
+
+    private synchronized void localConnected(Attempt current) {
+        if (this.attempt == current && current.accepting && !current.stopped()) this.state = State.FORWARDING;
     }
 
     private synchronized void requestStop(Attempt current, boolean failure) {
@@ -134,10 +148,16 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
             platform.attach(target, agent);
             if (!beginRun(current)) return;
             agent.run();
-            synchronized (this) {
-                if (this.attempt == current && !current.stopped()) this.state = State.UNVERIFIED;
+            long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
+            while (!current.stopped() && current.registered.getCount() != 0
+                    && System.nanoTime() < deadline) {
+                current.stop.await(1, TimeUnit.SECONDS);
             }
-            current.stop.await();
+            if (!current.stopped() && current.registered.getCount() != 0) {
+                requestStop(current, true);
+            } else if (!current.stopped()) {
+                current.stop.await();
+            }
         } catch (InterruptedException interruptedFailure) {
             requestStop(current, !current.stopped());
             interrupted = true;
@@ -183,7 +203,8 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
 
         void attach(InetSocketAddress target, PlayitAgent agent) {
             this.target = target;
-            this.forwarding = new ForwardingSocketCompatLayer("minecraft-java", target, agent);
+            this.forwarding = new ForwardingSocketCompatLayer("minecraft-java", target, agent,
+                () -> localConnected(this.current));
         }
 
         void clearKey() { this.key = null; }
@@ -199,6 +220,7 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
         }
         @Override public void tunnelAddressInformation(String ignored) { /* Not proof of readiness. */ }
         @Override public void notifyError() { requestStop(this.current, true); }
+        @Override public void controlRegistered() { registered(this.current); }
 
         @Override
         public void newMinecraftConnection(InetSocketAddress peer, SocketChannel channel) {
@@ -222,6 +244,7 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
         final int port;
         final Path container;
         final CountDownLatch stop = new CountDownLatch(1);
+        final CountDownLatch registered = new CountDownLatch(1);
         volatile boolean accepting;
         volatile boolean failed;
         Attempt(int port, Path container) {

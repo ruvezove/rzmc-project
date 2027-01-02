@@ -21,6 +21,9 @@ final class StatusProbe {
         UNAVAILABLE,
         STOPPED,
         STARTING,
+        CONNECTING,
+        TUNNEL_REGISTERED,
+        FORWARDING,
         START_REQUESTED,
         START_BLOCKED,
         UNVERIFIED,
@@ -119,6 +122,9 @@ final class StatusProbe {
             return switch (state) {
                 case "STOPPED" -> State.STOPPED;
                 case "STARTING" -> State.STARTING;
+                case "CONNECTING" -> State.CONNECTING;
+                case "TUNNEL_REGISTERED" -> State.TUNNEL_REGISTERED;
+                case "FORWARDING" -> State.FORWARDING;
                 case "RUNNING" -> available ? State.RUNNING : State.UNAVAILABLE;
                 case "STOPPING" -> State.STOPPING;
                 case "UNVERIFIED" -> State.UNVERIFIED;

@@ -43,3 +43,7 @@
 ## RZMC v1.40 playit v0.11
 
 - After successful owner enrollment, keep the authenticated agent control session alive. An explicit claim with an existing key resumes that control session without replacing the key. Report CONTROL_CONNECTING / CONTROL_REGISTERED based on the remote acknowledgement. Control-only mode never initiates data channels or creates remote tunnels; gameplay transport remains separate. Java 25 and 107 plugin assertions passed offline.
+
+## RZMC v1.40 playit v0.12
+
+- Added explicit orderly handoff from the registered control session to the standard Minecraft TCP transport, with independent game admission policy revalidation. Control registration and successful local forwarding are reported separately. Actual loopback request/response forwarding and local-connect callback passed, plus 107 plugin model assertions. No external game traffic tested.

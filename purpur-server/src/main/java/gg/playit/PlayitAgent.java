@@ -505,7 +505,7 @@ public class PlayitAgent implements Closeable {
                 } else if (rpcResponse.content() instanceof AgentRegisteredControlResponse agentRegistered) {
                     expiry = agentRegistered.expires_at();
                     id = agentRegistered.id();
-                    if (controlOnly) platform.controlRegistered();
+                    platform.controlRegistered();
                     if (pingTimeout == null) {
                         pingTimeout = timer.newTimeout(timeout -> {
                             var ch = ctx.channel();

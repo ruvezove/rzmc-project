@@ -16,8 +16,15 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
     private final String id;
     private final InetSocketAddress targetAddress;
     private final PlayitAgent agent;
+    private final Runnable onLocalConnected;
 
     public ForwardingSocketCompatLayer(String id, InetSocketAddress targetAddress, PlayitAgent agent) {
+        this(id, targetAddress, agent, () -> {});
+    }
+
+    public ForwardingSocketCompatLayer(String id, InetSocketAddress targetAddress, PlayitAgent agent,
+                                      Runnable onLocalConnected) {
+        this.onLocalConnected = java.util.Objects.requireNonNull(onLocalConnected);
         this.id = id;
         this.targetAddress = targetAddress;
         this.agent = agent;
@@ -114,8 +121,10 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
             toLocal = (SocketChannel) fut.channel();
             fut.addListener(it -> {
                 if (it.isSuccess()) {
-                    if (ctx.channel().isActive()) ctx.read();
-                    else fut.channel().close();
+                    if (ctx.channel().isActive()) {
+                        onLocalConnected.run();
+                        ctx.read();
+                    } else fut.channel().close();
                 } else {
                     agent.logger.error("Error opening localbound channel", it.cause());
                     ctx.close();

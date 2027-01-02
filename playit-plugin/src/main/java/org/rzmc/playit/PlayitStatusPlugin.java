@@ -8,6 +8,8 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.event.server.ServiceUnregisterEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+import java.util.concurrent.TimeUnit;
 import org.rzmc.playit.internal.ExperimentalPlayitTunnelService;
 import org.rzmc.playit.internal.ExperimentalPlayitEnrollment;
 
@@ -19,6 +21,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
     private StatusProbe session;
     private OwnedProviderControl<ExperimentalPlayitTunnelService> control;
     private EnrollmentControl<ExperimentalPlayitEnrollment> enrollment;
+    private BukkitTask handoff;
 
     @Override
     public void onEnable() {
@@ -37,6 +40,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        cancelHandoff();
         if (session != null) {
             session.disable();
             session = null;
@@ -114,21 +118,15 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             boolean enabled = getConfig().getBoolean("enabled", false);
             boolean testOptIn = getConfig().getBoolean("allow-experimental-loopback-test", false);
             if (args[0].equalsIgnoreCase("claim")) {
+                if (handoff != null) {
+                    sender.sendMessage("Playit handoff is in progress.");
+                    return true;
+                }
                 EnrollmentControl.State state = enrollment.claim((ConsoleCommandSender) sender,
                     enabled, testOptIn, true, TestPolicy.enrollmentEligible(getServer()), control.canBeginEnrollment());
                 sender.sendMessage("Playit enrollment: " + state.name());
             } else {
-                if (!enrollment.canStartTransport()) {
-                    sender.sendMessage("Playit adapter: START_BLOCKED_ENROLLMENT_BUSY");
-                    return true;
-                }
-                StatusProbe.State state = control.start(enabled, testOptIn, true, TestPolicy.eligible(getServer()));
-                if (state == StatusProbe.State.START_REQUESTED ||
-                        (state == StatusProbe.State.START_BLOCKED && control.hasOwnedProvider())) {
-                    // Observation is not a second start; attaches only if registration exists.
-                    session.attach();
-                }
-                sender.sendMessage("Playit adapter (provider-reported only): " + state.name());
+                requestGameStart(sender);
             }
             return true;
         }
@@ -155,6 +153,10 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             sender.sendMessage("Playit core link: " + session.attachmentStatus().name());
             return true;
         } else if (args[0].equalsIgnoreCase("transport-status")) {
+            if (handoff != null) {
+                sender.sendMessage("Playit adapter: HANDOFF_PENDING");
+                return true;
+            }
             state = session.status();
         } else if (args[0].equalsIgnoreCase("attach")) {
             state = session.attach();
@@ -165,6 +167,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
                 sender.sendMessage("Only the local server console may request a provider stop.");
                 return true;
             }
+            cancelHandoff();
             state = control.stop();
         } else {
             sender.sendMessage(USAGE);
@@ -172,6 +175,68 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
         }
         sender.sendMessage("Playit adapter (provider-reported only): " + state.name());
         return true;
+    }
+
+    /** Control session is stopped first; actual game policy is rechecked before starting. */
+    private void requestGameStart(CommandSender sender) {
+        if (!gameStartAllowed()) {
+            sender.sendMessage("Playit adapter: START_BLOCKED");
+            return;
+        }
+        if (handoff != null) {
+            sender.sendMessage("Playit adapter: HANDOFF_PENDING");
+            return;
+        }
+        if (enrollment.canStartTransport()) {
+            startGameNow(sender);
+            return;
+        }
+        EnrollmentControl.State state = enrollment.status();
+        if (state != EnrollmentControl.State.CONTROL_REGISTERED && state != EnrollmentControl.State.CONTROL_CONNECTING) {
+            sender.sendMessage("Playit adapter: START_BLOCKED_ENROLLMENT_BUSY");
+            return;
+        }
+        if (enrollment.cancel() != EnrollmentControl.State.CANCEL_REQUESTED) {
+            sender.sendMessage("Playit adapter: HANDOFF_FAILED");
+            return;
+        }
+        final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
+        handoff = getServer().getScheduler().runTaskTimer(this, () -> {
+            if (!gameStartAllowed() || System.nanoTime() >= deadline) {
+                cancelHandoff();
+                sender.sendMessage("Playit adapter: HANDOFF_BLOCKED_OR_TIMED_OUT");
+            } else if (enrollment.canStartTransport()) {
+                cancelHandoff();
+                startGameNow(sender);
+            }
+        }, 1L, 20L);
+        sender.sendMessage("Playit adapter: HANDOFF_PENDING");
+    }
+
+    private boolean gameStartAllowed() {
+        return isEnabled() && control != null && enrollment != null && session != null
+            && getConfig().getBoolean("enabled", false)
+            && getConfig().getBoolean("allow-experimental-loopback-test", false)
+            && TestPolicy.eligible(getServer());
+    }
+
+    private void startGameNow(CommandSender sender) {
+        if (!gameStartAllowed()) {
+            sender.sendMessage("Playit adapter: START_BLOCKED");
+            return;
+        }
+        StatusProbe.State state = control.start(true, true, true, true);
+        if (state == StatusProbe.State.START_REQUESTED ||
+                (state == StatusProbe.State.START_BLOCKED && control.hasOwnedProvider())) {
+            session.attach();
+        }
+        sender.sendMessage("Playit adapter (provider-reported only): " + state.name());
+    }
+
+    private void cancelHandoff() {
+        BukkitTask pending = handoff;
+        handoff = null;
+        if (pending != null) pending.cancel();
     }
 
     private boolean isActualLocalConsole(CommandSender sender) {
