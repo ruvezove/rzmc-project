@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:55:28 +0500
+Subject: [PATCH] RZMC v1.67: Preserve preassigned cat and wolf collars during taming
+
+---
+ net/minecraft/world/entity/animal/feline/Cat.java | 10 +++++++++-
+ net/minecraft/world/entity/animal/wolf/Wolf.java  | 10 +++++++++-
+ 2 files changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/net/minecraft/world/entity/animal/feline/Cat.java b/net/minecraft/world/entity/animal/feline/Cat.java
+index fba0a13..d3d34fc 100644
+--- a/net/minecraft/world/entity/animal/feline/Cat.java
++++ b/net/minecraft/world/entity/animal/feline/Cat.java
+@@ -273,5 +273,9 @@ public class Cat extends TamableAnimal {
+     }
+
++    // Red is both the legacy unset value and a valid explicitly chosen color.
++    private boolean explicitRedCollar;
++
+     public void setCollarColor(final DyeColor color) {
++        this.explicitRedCollar = color == DEFAULT_COLLAR_COLOR;
+         this.entityData.set(DATA_COLLAR_COLOR, color.getId());
+     }
+@@ -298,4 +302,5 @@ public class Cat extends TamableAnimal {
+             );
+         output.store("CollarColor", DyeColor.LEGACY_ID_CODEC, this.getCollarColor());
++        if (!this.isTame() && this.explicitRedCollar) output.putBoolean("RZMC.ExplicitRedCollar", true);
+     }
+
+@@ -308,4 +313,5 @@ public class Cat extends TamableAnimal {
+             .ifPresent(this::setSoundVariant);
+         this.setCollarColor(input.read("CollarColor", DyeColor.LEGACY_ID_CODEC).orElse(DEFAULT_COLLAR_COLOR));
++        this.explicitRedCollar = this.explicitRedCollar && input.getBooleanOr("RZMC.ExplicitRedCollar", false);
+     }
+
+@@ -473,5 +479,7 @@ public class Cat extends TamableAnimal {
+     @Override
+     public void tame(Player player) {
+-        setCollarColor(level().purpurConfig.catDefaultCollarColor);
++        if (!this.isTame() && this.getCollarColor() == DEFAULT_COLLAR_COLOR && !this.explicitRedCollar) {
++            this.setCollarColor(level().purpurConfig.catDefaultCollarColor);
++        }
+         super.tame(player);
+     }
+diff --git a/net/minecraft/world/entity/animal/wolf/Wolf.java b/net/minecraft/world/entity/animal/wolf/Wolf.java
+index baed22c..8608711 100644
+--- a/net/minecraft/world/entity/animal/wolf/Wolf.java
++++ b/net/minecraft/world/entity/animal/wolf/Wolf.java
+@@ -188,5 +188,7 @@ public class Wolf extends TamableAnimal implements NeutralMob {
+     @Override
+     public void tame(Player player) {
+-        setCollarColor(level().purpurConfig.wolfDefaultCollarColor);
++        if (!this.isTame() && this.getCollarColor() == DEFAULT_COLLAR_COLOR && !this.explicitRedCollar) {
++            this.setCollarColor(level().purpurConfig.wolfDefaultCollarColor);
++        }
+         super.tame(player);
+     }
+@@ -377,4 +379,5 @@ public class Wolf extends TamableAnimal implements NeutralMob {
+         super.addAdditionalSaveData(output);
+         output.store("CollarColor", DyeColor.LEGACY_ID_CODEC, this.getCollarColor());
++        if (!this.isTame() && this.explicitRedCollar) output.putBoolean("RZMC.ExplicitRedCollar", true);
+         output.putBoolean("Purpur.IsRabid", this.isRabid); // Purpur - Configurable chance for wolves to spawn rabid
+         VariantUtils.writeVariant(output, this.getVariant());
+@@ -392,4 +395,5 @@ public class Wolf extends TamableAnimal implements NeutralMob {
+         VariantUtils.readVariant(input, Registries.WOLF_VARIANT).ifPresent(this::setVariant);
+         this.setCollarColor(input.read("CollarColor", DyeColor.LEGACY_ID_CODEC).orElse(DEFAULT_COLLAR_COLOR));
++        this.explicitRedCollar = this.explicitRedCollar && input.getBooleanOr("RZMC.ExplicitRedCollar", false);
+         // Purpur start - Configurable chance for wolves to spawn rabid
+         this.isRabid = input.getBooleanOr("Purpur.IsRabid", false);
+@@ -772,5 +776,9 @@ public class Wolf extends TamableAnimal implements NeutralMob {
+     }
+
++    // Red is both the legacy unset value and a valid explicitly chosen color.
++    private boolean explicitRedCollar;
++
+     public void setCollarColor(final DyeColor color) {
++        this.explicitRedCollar = color == DEFAULT_COLLAR_COLOR;
+         this.entityData.set(DATA_COLLAR_COLOR, color.getId());
+     }
