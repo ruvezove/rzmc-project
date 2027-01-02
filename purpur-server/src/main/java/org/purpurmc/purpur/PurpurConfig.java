@@ -150,6 +150,16 @@ public class PurpurConfig {
         return config.getBoolean(path, config.getBoolean(path));
     }
 
+    static double getFraction(String path, double fallback) {
+        Object raw = config.get(path);
+        if (raw instanceof Number number) {
+            double value = number.doubleValue();
+            if (value >= 0.0D && value <= 1.0D) return value;
+        }
+        log(Level.WARNING, "Invalid " + path + ". Expected a fraction in [0, 1], using " + fallback);
+        return fallback;
+    }
+
     private static double getDouble(String path, double def) {
         config.addDefault(path, def);
         return config.getDouble(path, config.getDouble(path));
@@ -342,7 +352,8 @@ public class PurpurConfig {
         commandCompassBarTitle = compassTitle;
         commandCompassBarProgressOverlay = commandOption("settings.command.compass.overlay", commandCompassBarProgressOverlay);
         commandCompassBarProgressColor = commandOption("settings.command.compass.progress-color", commandCompassBarProgressColor);
-        commandCompassBarProgressPercent = (float) getDouble("settings.command.compass.percent", commandCompassBarProgressPercent);
+        config.addDefault("settings.command.compass.percent", commandCompassBarProgressPercent);
+        commandCompassBarProgressPercent = (float) getFraction("settings.command.compass.percent", commandCompassBarProgressPercent);
         commandCompassBarTickInterval = getInt("settings.command.compass.tick-interval", commandCompassBarTickInterval);
 
         commandGamemodeRequiresPermission = getBoolean("settings.command.gamemode.requires-specific-permission", commandGamemodeRequiresPermission);
