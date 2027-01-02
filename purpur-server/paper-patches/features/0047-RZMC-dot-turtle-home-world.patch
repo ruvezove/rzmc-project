@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 05:00:05 +0500
+Subject: [PATCH] RZMC v1.39: Validate turtle home world
+
+---
+ src/main/java/org/bukkit/craftbukkit/entity/CraftTurtle.java | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftTurtle.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftTurtle.java
+index 6d74943e8..6f610b724 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftTurtle.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftTurtle.java
+@@ -1,5 +1,6 @@
+ package org.bukkit.craftbukkit.entity;
+ 
++import com.google.common.base.Preconditions;
+ import org.bukkit.craftbukkit.CraftServer;
+ import org.bukkit.craftbukkit.util.CraftLocation;
+ import org.bukkit.entity.Turtle;
+@@ -32,6 +33,7 @@ public class CraftTurtle extends CraftAnimals implements Turtle {
+ 
+     @Override
+     public void setHome(org.bukkit.Location location) {
++        Preconditions.checkArgument(location != null && this.getWorld().equals(location.getWorld()), "Home must be in same world");
+         this.getHandle().setHomePos(CraftLocation.toBlockPos(location));
+     }
+ 
