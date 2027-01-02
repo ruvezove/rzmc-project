@@ -29,7 +29,8 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             () -> ExperimentalPlayitTunnelService.create(getServer()), ExperimentalPlayitTunnelService::start);
         enrollment = new EnrollmentControl<>(() -> ExperimentalPlayitEnrollment.create(getServer()),
             ExperimentalPlayitEnrollment::beginClaim, ExperimentalPlayitEnrollment::status,
-            ExperimentalPlayitEnrollment::stop);
+            ExperimentalPlayitEnrollment::stop,
+            () -> ExperimentalPlayitEnrollment.localCredentialStatus(getServer()));
         getServer().getPluginManager().registerEvents(this, this);
         // Both factories and service registration are lazy. No account/transport action at startup.
     }

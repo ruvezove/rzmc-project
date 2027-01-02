@@ -35,3 +35,7 @@
 ## RZMC v1.40 playit v0.09
 
 - Enrollment displays the approval link only after successful initial setup, uses a shorter truthful companion/fork version label, bounds each enrollment API request and reports fixed non-sensitive failure categories. No game-transport admission policy changes. 8/8 offline API response fixtures and 99 plugin assertions passed.
+
+## RZMC v1.40 playit v0.10
+
+- Enrollment detects an existing private agent key via metadata only and reports KEY_PRESENT after restart; repeated claim no longer initiates re-enrollment or overwrites credentials. Claim API timeout increased to 180 seconds. The game transport admission policy is unchanged. 6/6 synthetic storage checks and 103 plugin assertions passed.

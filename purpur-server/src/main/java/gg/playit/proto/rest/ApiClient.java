@@ -32,7 +32,7 @@ public class ApiClient {
     private Object claimPost(String url, Object parameters, Class<?> successClass, Class<?> failClass)
             throws IOException, InterruptedException {
         var req = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(15))
+                .timeout(Duration.ofSeconds(180))
                 .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(parameters)))
                 .setHeader("Content-Type", "application/json")
                 .build();

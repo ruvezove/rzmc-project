@@ -62,6 +62,17 @@ final class PrivateAgentKeyStore {
         return store;
     }
 
+    /** Metadata only: no credential bytes read, disclosed, or transmitted. */
+    static boolean hasPrivateKey(Path container) throws IOException {
+        PrivateAgentKeyStore store = inspectContainer(container);
+        if (!Files.exists(store.keyFile, LinkOption.NOFOLLOW_LINKS)) return false;
+        store.requirePrivate(store.directory, true);
+        store.requirePrivate(store.keyFile, false);
+        long size = Files.size(store.keyFile);
+        if (size <= 0 || size > MAX_KEY_BYTES) throw new IOException("Invalid credential size");
+        return true;
+    }
+
     /** Same privacy requirements for an operator-provisioned key as for a newly accepted key. */
     static String readExisting(Path container) throws IOException {
         PrivateAgentKeyStore store = inspectContainer(container);

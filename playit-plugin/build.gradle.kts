@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "org.rzmc.playit"
-version = "0.09-SNAPSHOT"
+version = "0.10-SNAPSHOT"
 
 providers.gradleProperty("rzmcBuildDir").orNull?.let { layout.buildDirectory.set(file(it)) }
 

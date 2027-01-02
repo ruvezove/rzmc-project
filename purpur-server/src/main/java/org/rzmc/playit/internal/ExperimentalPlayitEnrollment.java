@@ -19,7 +19,7 @@ import org.slf4j.helpers.NOPLogger;
 /** Explicit, separate operator-only enrollment; never starts the Playit data plane. */
 public final class ExperimentalPlayitEnrollment {
     private enum State {
-        IDLE, STARTING, WAITING_FOR_MANUAL_APPROVAL, STOPPING, ACCEPTED, STOPPED, ERROR, BLOCKED,
+        IDLE, KEY_PRESENT, STARTING, WAITING_FOR_MANUAL_APPROVAL, STOPPING, ACCEPTED, STOPPED, ERROR, BLOCKED,
         REJECTED, ERROR_VERSION_TOO_LONG, ERROR_INVALID_CODE, ERROR_CODE_EXPIRED, ERROR_API_SETUP,
         ERROR_API_EXCHANGE, ERROR_HTTP, ERROR_RESPONSE, ERROR_NETWORK, ERROR_TIMEOUT,
         ERROR_KEY_STORAGE, ERROR_CONSOLE, ERROR_AGENT_INIT, ERROR_CLEANUP
@@ -31,6 +31,16 @@ public final class ExperimentalPlayitEnrollment {
     private ExperimentalPlayitEnrollment(Server server) { this.server = Objects.requireNonNull(server); }
     public static ExperimentalPlayitEnrollment create(Server server) { return new ExperimentalPlayitEnrollment(server); }
     public String status() { return this.state.name(); }
+
+    /** Local metadata is not proof of a valid remote agent, and does not read the key. */
+    public static String localCredentialStatus(Server server) {
+        try {
+            Path container = server.getWorldContainer().toPath().toAbsolutePath().normalize();
+            return PrivateAgentKeyStore.hasPrivateKey(container) ? "KEY_PRESENT" : "NO_ENROLLMENT";
+        } catch (IOException | RuntimeException unavailable) {
+            return "ERROR_KEY_STORAGE";
+        }
+    }
 
     /** Local interactive OS console only; no logger, chat, claim-link getter or fallback. */
     public synchronized boolean beginClaim(ConsoleCommandSender caller, boolean explicitlyEnabled,
@@ -45,6 +55,15 @@ public final class ExperimentalPlayitEnrollment {
             return false;
         }
         Path container = this.server.getWorldContainer().toPath().toAbsolutePath().normalize();
+        try {
+            if (PrivateAgentKeyStore.hasPrivateKey(container)) {
+                this.state = State.KEY_PRESENT;
+                return false; // A validly stored local key is never overwritten by claim.
+            }
+        } catch (IOException | RuntimeException unavailable) {
+            this.state = State.ERROR_KEY_STORAGE;
+            return false;
+        }
         if (!ExclusivePlayitAttempt.tryAcquire()) {
             this.state = State.BLOCKED;
             return false;
@@ -190,7 +209,7 @@ public final class ExperimentalPlayitEnrollment {
         private boolean linkDisplayed;
         ClaimPlatform(ClaimAttempt current, PrivateAgentKeyStore store) { this.current = current; this.store = store; }
         @Override public Logger getLogger() { return NOPLogger.NOP_LOGGER; }
-        @Override public String getVersion() { return "0.1.2-rzmc.09"; }
+        @Override public String getVersion() { return "0.1.2-rzmc.10"; }
         @Override public String getAgentKey() { return null; }
         @Override public void writeAgentKey(String key) throws IOException {
             if (this.current.stopped() || this.written || !this.linkDisplayed) throw new IOException("Enrollment no longer accepting");

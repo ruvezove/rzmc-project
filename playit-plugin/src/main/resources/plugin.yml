@@ -1,5 +1,5 @@
 name: RZMCPlayitStatus
-version: '0.09-SNAPSHOT'
+version: '0.10-SNAPSHOT'
 main: org.rzmc.playit.PlayitStatusPlugin
 api-version: '26.3'
 description: Explicit experimental RZMC-owned Playit service management

@@ -259,6 +259,14 @@ public final class StatusRegression {
             FakeEnrollment::begin, FakeEnrollment::status, FakeEnrollment::stop);
         var console = (ConsoleCommandSender) sender(ConsoleCommandSender.class, true, true);
         check(enrollment.canStartTransport() && pairControl.canBeginEnrollment(), "idle lifecycle pair");
+        FakeEnrollment existing = new FakeEnrollment();
+        int[] existingCreations = {0};
+        var existingControl = new EnrollmentControl<>(() -> { existingCreations[0]++; return existing; },
+            FakeEnrollment::begin, FakeEnrollment::status, FakeEnrollment::stop, () -> "KEY_PRESENT");
+        check(existingControl.status() == EnrollmentControl.State.KEY_PRESENT, "stored credential metadata on restart");
+        check(existingControl.claim(console, true,true,true,true,true) == EnrollmentControl.State.KEY_PRESENT, "duplicate claim is idempotent");
+        check(existingCreations[0] == 0 && existing.begins == 0, "no enrollment or credential rewrite");
+        check(existingControl.close(), "existing-key observer cleanup");
         check(enrollment.claim(console, false, true, true, true, true) == EnrollmentControl.State.DISABLED, "disabled claim");
         check(enrollment.claim(console, true, false, true, true, true) == EnrollmentControl.State.CLAIM_BLOCKED, "claim test opt-in required");
         check(enrollment.claim(console, true, true, false, true, true) == EnrollmentControl.State.CLAIM_BLOCKED, "claim review required");

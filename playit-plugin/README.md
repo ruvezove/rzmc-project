@@ -1,6 +1,6 @@
 # RZMC Playit adapter (Phase 3, experimental)
 
-Version 0.09-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
+Version 0.10-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
 
 ## Configuration and ownership
 
@@ -40,3 +40,5 @@ Dependency path separator follows the host platform. The Java JAR contains only 
 Actual standalone Gradle 9.8.0 offline Java 25 compilation and JAR against the local RZMC 26.3 API plus compiled Phase 3 core candidate passed. Isolated simulated lifecycle, policy, local-console, mutual exclusion and status checks: 90/90 PASS. The test stop/claim/start paths modify fake counters and state only.
 
 No actual enrollment, credential reading, external API call, transport, public exposure, live server launch or in-game client test was performed. No assertion of reachability, owner identity consistency, protection compatibility, performance, or verified readiness. Integration remains experimental and unverified on real client/server traffic; no installation in a live server.
+
+An existing private credential is reported as KEY_PRESENT after restart using file metadata only; this is not remote verification. Repeated claim does not overwrite or replace it. Claim requests have a 180-second per-request timeout.
