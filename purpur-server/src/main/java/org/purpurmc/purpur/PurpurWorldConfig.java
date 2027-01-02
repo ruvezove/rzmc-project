@@ -251,9 +251,27 @@ public class PurpurWorldConfig {
 
     public int daytimeTicks = 12000;
     public int nighttimeTicks = 12000;
+    private int cycleTicks(String phase) {
+        final String path = "gameplay-mechanics.daylight-cycle-ticks." + phase;
+        final String defaults = "world-settings.default." + path;
+        final String override = "world-settings." + worldName + "." + path;
+        if (!PurpurConfig.config.contains(defaults)) PurpurConfig.config.addDefault(defaults, 12000);
+        int fallback = positiveTicks(defaults, 12000);
+        return PurpurConfig.config.contains(override) ? positiveTicks(override, fallback) : fallback;
+    }
+
+    private static int positiveTicks(String path, int fallback) {
+        if (PurpurConfig.config.get(path) instanceof Number value) {
+            double ticks = value.doubleValue();
+            if (ticks >= 1 && ticks <= Integer.MAX_VALUE && ticks == Math.rint(ticks)) return (int) ticks;
+        }
+        PurpurConfig.log(Level.WARNING, "Invalid " + path + ". Expected a positive whole duration in ticks, using " + fallback);
+        return fallback;
+    }
+
     private void daytimeCycleSettings() {
-        daytimeTicks = getInt("gameplay-mechanics.daylight-cycle-ticks.daytime", daytimeTicks);
-        nighttimeTicks = getInt("gameplay-mechanics.daylight-cycle-ticks.nighttime", nighttimeTicks);
+        daytimeTicks = cycleTicks("daytime");
+        nighttimeTicks = cycleTicks("nighttime");
     }
 
     public int drowningAirTicks = 300;
