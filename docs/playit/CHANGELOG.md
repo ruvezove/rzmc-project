@@ -19,3 +19,7 @@
 ## RZMC v1.40 playit v0.05
 
 - Added explicit local-console enrollment using the existing upstream claim API, owner-only local credential persistence, exclusive lifecycle and safe shutdown. Registration requires manual approval; no automatic remote tunnel creation or startup. 36 isolated policy/lifecycle checks and synthetic private key-store checks passed.
+
+## RZMC v1.40 playit v0.06
+
+- Added original separate RZMC Playit management plugin, with explicit console commands for enrollment/start/stop and truthful status, using canonical core classes as compile-only dependencies. 90 isolated plugin tests passed; offline standalone JAR build passed.

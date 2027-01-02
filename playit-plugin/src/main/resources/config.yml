@@ -1,0 +1,6 @@
+# Default disabled. The adapter never automatically creates or starts a provider.
+enabled: false
+
+# Additional opt-in for the reviewed experimental loopback test only.
+# This is NOT proof of policy compatibility. Core validates actual server policy.
+allow-experimental-loopback-test: false

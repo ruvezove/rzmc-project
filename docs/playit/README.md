@@ -5,3 +5,5 @@
 - Java 25 source compatibility checked independently against existing RZMC Netty 4.2.16.Final, Gson 2.14.0, SLF4J 2.0.17. No live Playit session has been verified. The companion is unmaintained.
 - Activation must remain disabled pending a validated dedicated Minecraft-only route, standard login and server-side protections, credential ownership, complete lifecycle/health checks, and normal gameplay acceptance. No change to existing network listeners or identity handling.
 - Do not use this branch as a production tunnel until a safe operator-controlled adapter is completed and tested.
+
+An experimental operator-controlled provider and independent adapter are present as of playit v0.06. They default off and require the actual online-mode, whitelist-enforced localhost test server. The operator explicitly starts enrollment in the visible console, approves the official Playit page, creates a Minecraft Java tunnel in the dashboard and starts the transport. End-to-end connectivity and strict IP-policy compatibility remain unverified. See playit-plugin/README.md. No production use.

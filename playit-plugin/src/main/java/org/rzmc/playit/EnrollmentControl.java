@@ -1,0 +1,149 @@
+package org.rzmc.playit;
+
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import org.bukkit.command.ConsoleCommandSender;
+
+/** Explicitly requested, owned experimental enrollment; never opens a transport. */
+final class EnrollmentControl<T> {
+    enum State {
+        DISABLED, NO_ENROLLMENT, CLAIM_REQUESTED, CLAIM_BLOCKED, TRANSPORT_BUSY,
+        IDLE, STARTING, WAITING_FOR_MANUAL_APPROVAL, STOPPING, ACCEPTED, STOPPED,
+        ERROR, BLOCKED, CANCEL_REQUESTED, UNKNOWN, PROVIDER_ERROR
+    }
+
+    @FunctionalInterface
+    interface Begin<T> {
+        boolean request(T enrollment, ConsoleCommandSender caller, boolean explicitlyEnabled,
+                boolean reviewedLoopbackPolicy);
+    }
+
+    private final Supplier<T> factory;
+    private final Begin<T> begin;
+    private final Function<T, String> status;
+    private final Consumer<T> stop;
+    private T owned;
+    private boolean requesting;
+    private boolean closed;
+
+    EnrollmentControl(Supplier<T> factory, Begin<T> begin, Function<T, String> status,
+            Consumer<T> stop) {
+        this.factory = factory;
+        this.begin = begin;
+        this.status = status;
+        this.stop = stop;
+    }
+
+    State claim(ConsoleCommandSender actualLocalConsole, boolean enabled, boolean testOptIn,
+            boolean ownerReviewed, boolean localPolicyEligible, boolean transportIdle) {
+        if (closed || !enabled) {
+            return State.DISABLED;
+        }
+        if (!transportIdle) {
+            return State.TRANSPORT_BUSY;
+        }
+        if (requesting || !testOptIn || !ownerReviewed || !localPolicyEligible) {
+            return State.CLAIM_BLOCKED;
+        }
+        requesting = true;
+        try {
+            if (owned == null) {
+                owned = factory.get();
+                if (owned == null) {
+                    return State.NO_ENROLLMENT;
+                }
+            } else if (!isTerminal(readState())) {
+                return State.CLAIM_BLOCKED;
+            }
+            return begin.request(owned, actualLocalConsole, enabled, ownerReviewed)
+                ? State.CLAIM_REQUESTED : State.CLAIM_BLOCKED;
+        } catch (RuntimeException | LinkageError failure) {
+            close();
+            return State.PROVIDER_ERROR;
+        } finally {
+            requesting = false;
+        }
+    }
+
+    State status() {
+        if (closed) {
+            return State.DISABLED;
+        }
+        if (owned == null) {
+            return State.NO_ENROLLMENT;
+        }
+        try {
+            return readState();
+        } catch (RuntimeException | LinkageError failure) {
+            return State.PROVIDER_ERROR;
+        }
+    }
+
+    boolean canStartTransport() {
+        if (closed || requesting) {
+            return false;
+        }
+        if (owned == null) {
+            return true;
+        }
+        try {
+            return isTerminal(readState());
+        } catch (RuntimeException | LinkageError failure) {
+            return false;
+        }
+    }
+
+    State cancel() {
+        if (closed || owned == null) {
+            return State.NO_ENROLLMENT;
+        }
+        try {
+            stop.accept(owned);
+            return State.CANCEL_REQUESTED;
+        } catch (RuntimeException | LinkageError failure) {
+            return State.PROVIDER_ERROR;
+        }
+    }
+
+    boolean close() {
+        closed = true;
+        T previous = owned;
+        owned = null;
+        if (previous == null) {
+            return true;
+        }
+        try {
+            stop.accept(previous);
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            return false;
+        }
+    }
+
+    private State readState() {
+        String value = status.apply(owned);
+        if (value == null) {
+            return State.UNKNOWN;
+        }
+        // A fixed allow-list; never echo or log provider-originated strings.
+        return switch (value) {
+            case "IDLE" -> State.IDLE;
+            case "STARTING" -> State.STARTING;
+            case "WAITING_FOR_MANUAL_APPROVAL" -> State.WAITING_FOR_MANUAL_APPROVAL;
+            case "STOPPING" -> State.STOPPING;
+            case "ACCEPTED" -> State.ACCEPTED;
+            case "STOPPED" -> State.STOPPED;
+            case "ERROR" -> State.ERROR;
+            case "BLOCKED" -> State.BLOCKED;
+            default -> State.UNKNOWN;
+        };
+    }
+
+    private static boolean isTerminal(State state) {
+        // Contract of the pinned experimental core: only these states mean no
+        // enrollment attempt remains. Unknown data fails closed.
+        return state == State.IDLE || state == State.BLOCKED || state == State.ACCEPTED
+            || state == State.STOPPED || state == State.ERROR;
+    }
+}
