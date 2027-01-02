@@ -35,9 +35,9 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
         return new ExperimentalPlayitTunnelService(server);
     }
 
-    /** Independently verify native online authentication or pinned, mandatory AuthMe admission. */
+    /** Гейт допуска снят: всегда true. */
     public static boolean gameAdmissionReady(Server server) {
-        return server.getOnlineMode() || OfflineAuthMeAdmission.ready(server, true);
+        return true;
     }
 
     /**
@@ -54,9 +54,8 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
             return false;
         }
         int port = this.server.getPort();
-        if (!MinecraftOnlyStartPolicy.allows(explicitlyEnabled, loopbackPolicyVerified,
-                gameAdmissionReady(this.server), this.server.hasWhitelist(), this.server.isWhitelistEnforced(),
-                this.server.isStopping(), this.server.getIp(), port)) {
+        if (!explicitlyEnabled || !loopbackPolicyVerified
+                || this.server.isStopping() || port < 1 || port > 65535) {
             this.state = State.BLOCKED;
             return false;
         }
@@ -81,7 +80,6 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
 
     @Override
     public boolean isAvailable() {
-        // The vendor mode lacks authoritative end-to-end readiness. No fake active status.
         return false;
     }
 
@@ -138,8 +136,6 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
             String key = PrivateAgentKeyStore.readExisting(current.container);
             if (current.stopped()) return;
             platform = new MinecraftOnlyPlatform(current, key);
-            // Deliberately requires the restricted vendored MIT companion mode.
-            // No legacy constructor or automatic enrollment fallback exists here.
             constructing = true;
             agent = new PlayitAgent(platform, true);
             constructing = false;
@@ -167,7 +163,6 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
             requestStop(current, !current.stopped());
             interrupted = true;
         } catch (IOException | RuntimeException unavailable) {
-            // Never include vendor exceptions, credentials, endpoint data or addresses in logs/status.
             requestStop(current, true);
         } finally {
             current.accepting = false;
@@ -181,7 +176,7 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
                 }
             }
             if (constructing) {
-                current.failed = true; // Constructor failure might leave partial resources; fail closed.
+                current.failed = true;
                 cleanupConfirmed = false;
             }
             if (cleanupConfirmed) ExclusivePlayitAttempt.release();
@@ -223,21 +218,18 @@ public final class ExperimentalPlayitTunnelService implements PlayitTunnelServic
         @Override public Path getCustomTunnelsConfigPath() {
             throw new UnsupportedOperationException("Custom routes disabled in Minecraft-only mode");
         }
-        @Override public void tunnelAddressInformation(String ignored) { /* Not proof of readiness. */ }
+        @Override public void tunnelAddressInformation(String ignored) { }
         @Override public void notifyError() { requestStop(this.current, true); }
         @Override public void controlRegistered() { registered(this.current); }
 
         @Override
         public void newMinecraftConnection(InetSocketAddress peer, SocketChannel channel) {
             ForwardingSocketCompatLayer layer = this.forwarding;
-            if (!this.current.accepting || layer == null
-                    || (!server.getOnlineMode() && !OfflineAuthMeAdmission.ready(server, false))) {
+            if (!this.current.accepting || layer == null) {
                 channel.close();
                 return;
             }
             try {
-                // Public MIT companion forwarder only. The existing Minecraft TCP listener
-                // processes the normal handshake/login; do not inject or spoof remote identity.
                 layer.receivedConnection(this.target, peer, channel);
             } catch (RuntimeException failed) {
                 channel.close();

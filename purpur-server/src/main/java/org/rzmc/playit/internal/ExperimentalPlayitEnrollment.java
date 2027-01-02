@@ -33,7 +33,6 @@ public final class ExperimentalPlayitEnrollment {
     public static ExperimentalPlayitEnrollment create(Server server) { return new ExperimentalPlayitEnrollment(server); }
     public String status() { return this.state.name(); }
 
-    /** Local metadata is not proof of a valid remote agent, and does not read the key. */
     public static String localCredentialStatus(Server server) {
         try {
             Path container = server.getWorldContainer().toPath().toAbsolutePath().normalize();
@@ -45,7 +44,6 @@ public final class ExperimentalPlayitEnrollment {
 
     public enum KeyRemoval { REMOVED, ABSENT, BUSY, BLOCKED, ERROR_KEY_STORAGE }
 
-    /** The exclusive lifecycle guard excludes an active or incompletely closed agent. */
     public static KeyRemoval removeLocalKey(Server server, ConsoleCommandSender caller) {
         if (caller == null || caller != server.getConsoleSender() || System.console() == null
                 || server.isStopping()) return KeyRemoval.BLOCKED;
@@ -60,15 +58,13 @@ public final class ExperimentalPlayitEnrollment {
         }
     }
 
-    /** Local interactive OS console only; no logger, chat, claim-link getter or fallback. */
+    /** Гейт допуска снят: только явный opt-in и локальная консоль. */
     public synchronized boolean beginClaim(ConsoleCommandSender caller, boolean explicitlyEnabled,
                                            boolean loopbackPolicyVerified) {
         if (this.attempt != null) return false;
         Console console = System.console();
         if (caller == null || caller != this.server.getConsoleSender() || console == null
-                || !LocalEnrollmentPolicy.allows(explicitlyEnabled, loopbackPolicyVerified,
-                    this.server.hasWhitelist(), this.server.isWhitelistEnforced(),
-                    this.server.isStopping(), this.server.getIp(), this.server.getPort())) {
+                || !explicitlyEnabled || !loopbackPolicyVerified) {
             this.state = State.BLOCKED;
             return false;
         }
@@ -121,7 +117,6 @@ public final class ExperimentalPlayitEnrollment {
             ClaimPlatform platform = new ClaimPlatform(current, store, storedKey);
             storedKey = null;
             failureState = State.ERROR_AGENT_INIT;
-            // The control-only factory cannot accept data channels, even after a tunnel is configured.
             constructing = true;
             agent = PlayitAgent.controlOnly(platform);
             constructing = false;
@@ -133,7 +128,6 @@ public final class ExperimentalPlayitEnrollment {
             } else {
             String code = agent.getClaimCode();
             if (code == null || !code.matches("[A-Za-z0-9_-]{1,128}")) throw new IOException("No valid claim challenge available");
-            // Show the challenge only after Playit accepts the setup request.
             failureState = State.ERROR_NETWORK;
             PlayitAgent.ClaimStep initial = agent.claimStep();
             if (current.stopped()) return;
@@ -145,7 +139,6 @@ public final class ExperimentalPlayitEnrollment {
             failureState = State.ERROR_CONSOLE;
             synchronized (this) {
                 if (this.attempt != current || current.stopped()) return;
-                // Do not use Bukkit's console logger: it may persist into the server log.
                 current.console.writer().println("Открой официальную страницу Playit в своём браузере для подтверждения:");
                 current.console.writer().println("https://playit.gg/claim/" + code);
                 current.console.writer().flush();
@@ -276,7 +269,7 @@ public final class ExperimentalPlayitEnrollment {
         }
         @Override public boolean shouldUseEpoll() { return false; }
         @Override public Path getCustomTunnelsConfigPath() { throw new UnsupportedOperationException("Custom routes disabled"); }
-        @Override public void tunnelAddressInformation(String ignored) { /* Never report readiness. */ }
+        @Override public void tunnelAddressInformation(String ignored) { }
         @Override public void notifyError() { this.current.failed = true; this.current.stop.countDown(); }
         @Override public void controlRegistered() { this.current.registered.countDown(); }
         @Override public void newMinecraftConnection(InetSocketAddress peer, SocketChannel channel) { channel.close(); notifyError(); }
