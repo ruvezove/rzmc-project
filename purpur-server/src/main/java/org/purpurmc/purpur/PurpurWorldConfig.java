@@ -648,17 +648,27 @@ public class PurpurWorldConfig {
 
     public Map<Tilt, Integer> bigDripleafTiltDelay = new HashMap<>();
     private void bigDripleafSettings() {
+        final Map<String, Object> defaults = Map.of("UNSTABLE", 10, "PARTIAL", 10, "FULL", 100);
         bigDripleafTiltDelay.clear();
-        getMap("blocks.big_dripleaf.tilt-delay", Map.ofEntries(
-                Map.entry("UNSTABLE", 10),
-                Map.entry("PARTIAL", 10),
-                Map.entry("FULL", 100))
-        ).forEach((tilt, delay) -> {
+        getMap("blocks.big_dripleaf.tilt-delay", defaults).forEach((tilt, delay) -> {
+            final Tilt state;
             try {
-                bigDripleafTiltDelay.put(Tilt.valueOf(tilt), (int) delay);
-            } catch (IllegalArgumentException e) {
-                PurpurConfig.log(Level.SEVERE, "Invalid big_dripleaf tilt key: " + tilt);
+                state = Tilt.valueOf(tilt);
+            } catch (IllegalArgumentException invalid) {
+                PurpurConfig.log(Level.WARNING, "Unknown blocks.big_dripleaf.tilt-delay key: " + tilt);
+                return;
             }
+            if (delay instanceof Number number) {
+                final double ticks = number.doubleValue();
+                if (ticks >= -1 && ticks <= Integer.MAX_VALUE && ticks == Math.rint(ticks)) {
+                    bigDripleafTiltDelay.put(state, (int) ticks);
+                    return;
+                }
+            }
+            final int fallback = (Integer) defaults.getOrDefault(tilt, -1);
+            PurpurConfig.log(Level.WARNING, "Invalid blocks.big_dripleaf.tilt-delay." + tilt
+                + " in " + worldName + ". Expected whole ticks or -1, using " + fallback);
+            bigDripleafTiltDelay.put(state, fallback);
         });
     }
 
