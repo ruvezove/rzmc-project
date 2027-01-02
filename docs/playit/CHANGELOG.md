@@ -31,3 +31,7 @@
 ## RZMC v1.40 playit v0.08
 
 - Simplified Playit command interface; /playit is primary (old alias retained). Enrollment and attachment status are distinct from actual tunnel status; local-console operation and independent admission checks preserved. 99 plugin model assertions passed.
+
+## RZMC v1.40 playit v0.09
+
+- Enrollment displays the approval link only after successful initial setup, uses a shorter truthful companion/fork version label, bounds each enrollment API request and reports fixed non-sensitive failure categories. No game-transport admission policy changes. 8/8 offline API response fixtures and 99 plugin assertions passed.

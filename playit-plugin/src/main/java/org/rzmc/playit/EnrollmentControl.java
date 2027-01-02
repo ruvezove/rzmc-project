@@ -10,7 +10,10 @@ final class EnrollmentControl<T> {
     enum State {
         DISABLED, NO_ENROLLMENT, CLAIM_REQUESTED, CLAIM_BLOCKED, TRANSPORT_BUSY,
         IDLE, STARTING, WAITING_FOR_MANUAL_APPROVAL, STOPPING, ACCEPTED, STOPPED,
-        ERROR, BLOCKED, CANCEL_REQUESTED, UNKNOWN, PROVIDER_ERROR
+        ERROR, BLOCKED, CANCEL_REQUESTED, UNKNOWN, PROVIDER_ERROR, REJECTED,
+        ERROR_VERSION_TOO_LONG, ERROR_INVALID_CODE, ERROR_CODE_EXPIRED, ERROR_API_SETUP,
+        ERROR_API_EXCHANGE, ERROR_HTTP, ERROR_RESPONSE, ERROR_NETWORK, ERROR_TIMEOUT,
+        ERROR_KEY_STORAGE, ERROR_CONSOLE, ERROR_AGENT_INIT, ERROR_CLEANUP
     }
 
     @FunctionalInterface
@@ -135,6 +138,20 @@ final class EnrollmentControl<T> {
             case "ACCEPTED" -> State.ACCEPTED;
             case "STOPPED" -> State.STOPPED;
             case "ERROR" -> State.ERROR;
+            case "REJECTED" -> State.REJECTED;
+            case "ERROR_VERSION_TOO_LONG" -> State.ERROR_VERSION_TOO_LONG;
+            case "ERROR_INVALID_CODE" -> State.ERROR_INVALID_CODE;
+            case "ERROR_CODE_EXPIRED" -> State.ERROR_CODE_EXPIRED;
+            case "ERROR_API_SETUP" -> State.ERROR_API_SETUP;
+            case "ERROR_API_EXCHANGE" -> State.ERROR_API_EXCHANGE;
+            case "ERROR_HTTP" -> State.ERROR_HTTP;
+            case "ERROR_RESPONSE" -> State.ERROR_RESPONSE;
+            case "ERROR_NETWORK" -> State.ERROR_NETWORK;
+            case "ERROR_TIMEOUT" -> State.ERROR_TIMEOUT;
+            case "ERROR_KEY_STORAGE" -> State.ERROR_KEY_STORAGE;
+            case "ERROR_CONSOLE" -> State.ERROR_CONSOLE;
+            case "ERROR_AGENT_INIT" -> State.ERROR_AGENT_INIT;
+            case "ERROR_CLEANUP" -> State.ERROR_CLEANUP;
             case "BLOCKED" -> State.BLOCKED;
             default -> State.UNKNOWN;
         };
@@ -144,6 +161,7 @@ final class EnrollmentControl<T> {
         // Contract of the pinned experimental core: only these states mean no
         // enrollment attempt remains. Unknown data fails closed.
         return state == State.IDLE || state == State.BLOCKED || state == State.ACCEPTED
-            || state == State.STOPPED || state == State.ERROR;
+            || state == State.STOPPED || state == State.ERROR || state == State.REJECTED
+            || (state.name().startsWith("ERROR_") && state != State.ERROR_CLEANUP);
     }
 }

@@ -1,6 +1,6 @@
 # RZMC Playit adapter (Phase 3, experimental)
 
-Version 0.08-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
+Version 0.09-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
 
 ## Configuration and ownership
 

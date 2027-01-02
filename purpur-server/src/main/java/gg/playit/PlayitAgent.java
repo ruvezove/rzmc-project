@@ -233,7 +233,7 @@ public class PlayitAgent implements Closeable {
             return secretKey == null ? ClaimStep.Rejected : ClaimStep.Accepted;
         var resp = apiClient.claimSetup(claimCode, "self-managed", "playit-companion " + platform.getVersion());
         if (!(resp instanceof ClaimSetupResponse))
-            throw new IOException("claim setup error: " + resp.toString());
+            throw ClaimFailure.setup(resp);
         switch (((ClaimSetupResponse) resp)) {
             case WaitingForUserVisit:
             case WaitingForUser:
@@ -246,7 +246,7 @@ public class PlayitAgent implements Closeable {
         }
         var exchangeResp = apiClient.claimExchange(claimCode);
         if (!(exchangeResp instanceof ClaimExchangeResponse))
-            throw new IOException("claim exchange error: " + exchangeResp.toString());
+            throw ClaimFailure.exchange(exchangeResp);
         secretKey = ((ClaimExchangeResponse) exchangeResp).secret_key;
         apiClient.setAgentKey(secretKey);
         try {

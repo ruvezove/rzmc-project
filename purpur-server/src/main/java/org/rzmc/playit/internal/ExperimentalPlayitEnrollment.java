@@ -2,6 +2,7 @@ package org.rzmc.playit.internal;
 
 import gg.playit.Platform;
 import gg.playit.PlayitAgent;
+import gg.playit.proto.rest.ClaimFailure;
 import io.netty.channel.socket.SocketChannel;
 import java.io.Console;
 import java.io.IOException;
@@ -17,7 +18,12 @@ import org.slf4j.helpers.NOPLogger;
 
 /** Explicit, separate operator-only enrollment; never starts the Playit data plane. */
 public final class ExperimentalPlayitEnrollment {
-    private enum State { IDLE, STARTING, WAITING_FOR_MANUAL_APPROVAL, STOPPING, ACCEPTED, STOPPED, ERROR, BLOCKED }
+    private enum State {
+        IDLE, STARTING, WAITING_FOR_MANUAL_APPROVAL, STOPPING, ACCEPTED, STOPPED, ERROR, BLOCKED,
+        REJECTED, ERROR_VERSION_TOO_LONG, ERROR_INVALID_CODE, ERROR_CODE_EXPIRED, ERROR_API_SETUP,
+        ERROR_API_EXCHANGE, ERROR_HTTP, ERROR_RESPONSE, ERROR_NETWORK, ERROR_TIMEOUT,
+        ERROR_KEY_STORAGE, ERROR_CONSOLE, ERROR_AGENT_INIT, ERROR_CLEANUP
+    }
     private final Server server;
     private volatile State state = State.IDLE;
     private ClaimAttempt attempt;
@@ -68,6 +74,7 @@ public final class ExperimentalPlayitEnrollment {
         PlayitAgent agent = null;
         boolean accepted = false;
         boolean failed = false;
+        State failureState = State.ERROR_KEY_STORAGE;
         boolean constructing = false;
         boolean cleanupConfirmed = true;
         boolean interrupted = false;
@@ -76,6 +83,7 @@ public final class ExperimentalPlayitEnrollment {
             PrivateAgentKeyStore store = PrivateAgentKeyStore.prepareNew(current.container);
             if (current.stopped()) return;
             ClaimPlatform platform = new ClaimPlatform(current, store);
+            failureState = State.ERROR_AGENT_INIT;
             // No prior key is read. Only the pinned restricted official claim state machine is used.
             constructing = true;
             agent = new PlayitAgent(platform, true);
@@ -83,6 +91,16 @@ public final class ExperimentalPlayitEnrollment {
             if (current.stopped()) return;
             String code = agent.getClaimCode();
             if (code == null || !code.matches("[A-Za-z0-9_-]{1,128}")) throw new IOException("No valid claim challenge available");
+            // Show the challenge only after Playit accepts the setup request.
+            failureState = State.ERROR_NETWORK;
+            PlayitAgent.ClaimStep initial = agent.claimStep();
+            if (current.stopped()) return;
+            if (initial != PlayitAgent.ClaimStep.NotDone) {
+                failureState = initial == PlayitAgent.ClaimStep.Rejected ? State.REJECTED : State.ERROR_API_SETUP;
+                failed = true;
+                return;
+            }
+            failureState = State.ERROR_CONSOLE;
             synchronized (this) {
                 if (this.attempt != current || current.stopped()) return;
                 // Do not use Bukkit's console logger: it may persist into the server log.
@@ -90,20 +108,44 @@ public final class ExperimentalPlayitEnrollment {
                 current.console.writer().println("https://playit.gg/claim/" + code);
                 current.console.writer().flush();
                 if (current.console.writer().checkError()) throw new IOException("Interactive console output unavailable");
+                platform.linkDisplayed = true;
                 this.state = State.WAITING_FOR_MANUAL_APPROVAL;
             }
             long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(10);
             while (!current.stopped() && System.nanoTime() < deadline) {
+                failureState = State.ERROR_NETWORK;
                 PlayitAgent.ClaimStep result = agent.claimStep();
                 if (result == PlayitAgent.ClaimStep.Accepted) {
                     accepted = platform.written;
-                    if (!accepted) throw new IOException("Key not persisted");
+                    if (!accepted) {
+                        failureState = State.ERROR_KEY_STORAGE;
+                        throw new IOException("Key not persisted");
+                    }
                     break;
                 }
-                if (current.stopped() || result == PlayitAgent.ClaimStep.Rejected) break;
+                if (current.stopped()) break;
+                if (result == PlayitAgent.ClaimStep.Rejected) {
+                    failureState = State.REJECTED;
+                    failed = true;
+                    break;
+                }
                 current.stop.await(5, TimeUnit.SECONDS);
             }
-            if (!accepted && !current.stopped()) failed = true;
+            if (!accepted && !current.stopped() && !failed) {
+                failed = true;
+                failureState = State.ERROR_TIMEOUT;
+            }
+        } catch (ClaimFailure unavailable) {
+            failed = true;
+            failureState = switch (unavailable.reason()) {
+                case VERSION_TOO_LONG -> State.ERROR_VERSION_TOO_LONG;
+                case INVALID_CODE -> State.ERROR_INVALID_CODE;
+                case CODE_EXPIRED -> State.ERROR_CODE_EXPIRED;
+                case API_SETUP -> State.ERROR_API_SETUP;
+                case API_EXCHANGE -> State.ERROR_API_EXCHANGE;
+                case HTTP -> State.ERROR_HTTP;
+                case RESPONSE -> State.ERROR_RESPONSE;
+            };
         } catch (IOException | RuntimeException unavailable) {
             failed = true;
         } catch (InterruptedException interruptedFailure) {
@@ -124,7 +166,8 @@ public final class ExperimentalPlayitEnrollment {
             synchronized (this) {
                 if (this.attempt == current) {
                     this.attempt = null;
-                    this.state = (failed || current.failed) ? State.ERROR : accepted ? State.ACCEPTED : State.STOPPED;
+                    this.state = !cleanupConfirmed ? State.ERROR_CLEANUP :
+                        current.failed ? State.ERROR : failed ? failureState : accepted ? State.ACCEPTED : State.STOPPED;
                 }
             }
             if (interrupted) Thread.currentThread().interrupt();
@@ -144,12 +187,13 @@ public final class ExperimentalPlayitEnrollment {
         private final ClaimAttempt current;
         private final PrivateAgentKeyStore store;
         private boolean written;
+        private boolean linkDisplayed;
         ClaimPlatform(ClaimAttempt current, PrivateAgentKeyStore store) { this.current = current; this.store = store; }
         @Override public Logger getLogger() { return NOPLogger.NOP_LOGGER; }
-        @Override public String getVersion() { return "RZMC-experimental"; }
+        @Override public String getVersion() { return "0.1.2-rzmc.09"; }
         @Override public String getAgentKey() { return null; }
         @Override public void writeAgentKey(String key) throws IOException {
-            if (this.current.stopped() || this.written) throw new IOException("Enrollment no longer accepting");
+            if (this.current.stopped() || this.written || !this.linkDisplayed) throw new IOException("Enrollment no longer accepting");
             this.store.writeNew(key);
             this.written = true;
         }

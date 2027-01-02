@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 
 public class ApiClient {
     public static final Gson GSON = new Gson();
@@ -19,23 +20,40 @@ public class ApiClient {
     }
 
     public Object claimSetup(String code, String agent_type, String version) throws IOException, InterruptedException {
-        var req = HttpRequest.newBuilder(URI.create("https://api.playit.gg/claim/setup"))
-                .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(new ClaimSetupRequest(code, agent_type, version))))
-                .setHeader("Content-Type", "application/json")
-                .build();
-        var resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-        var parsed = GSON.fromJson(resp.body(), GenericRestResult.class);
-        return parsed.specialize(ClaimSetupResponse.class, ClaimSetupError.class);
+        return claimPost("https://api.playit.gg/claim/setup", new ClaimSetupRequest(code, agent_type, version),
+                ClaimSetupResponse.class, ClaimSetupError.class);
     }
 
     public Object claimExchange(String code) throws IOException, InterruptedException {
-        var req = HttpRequest.newBuilder(URI.create("https://api.playit.gg/claim/exchange"))
-                .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(new ClaimExchangeRequest(code))))
+        return claimPost("https://api.playit.gg/claim/exchange", new ClaimExchangeRequest(code),
+                ClaimExchangeResponse.class, ClaimExchangeError.class);
+    }
+
+    private Object claimPost(String url, Object parameters, Class<?> successClass, Class<?> failClass)
+            throws IOException, InterruptedException {
+        var req = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(15))
+                .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(parameters)))
                 .setHeader("Content-Type", "application/json")
                 .build();
         var resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-        var parsed = GSON.fromJson(resp.body(), GenericRestResult.class);
-        return parsed.specialize(ClaimExchangeResponse.class, ClaimExchangeError.class);
+        return decodeClaimResponse(resp.statusCode(), resp.body(), successClass, failClass);
+    }
+
+    static Object decodeClaimResponse(int status, String body, Class<?> successClass, Class<?> failClass)
+            throws ClaimFailure {
+        if (status < 200 || status >= 300) throw new ClaimFailure(ClaimFailure.Reason.HTTP);
+        try {
+            var parsed = GSON.fromJson(body, GenericRestResult.class);
+            if (parsed == null || parsed.status == null || parsed.data == null) {
+                throw new ClaimFailure(ClaimFailure.Reason.RESPONSE);
+            }
+            Object result = parsed.specialize(successClass, failClass);
+            if (result == null) throw new ClaimFailure(ClaimFailure.Reason.RESPONSE);
+            return result;
+        } catch (RuntimeException malformed) {
+            throw new ClaimFailure(ClaimFailure.Reason.RESPONSE);
+        }
     }
 
     public Object agentsRoutingGet() throws IOException, InterruptedException {
