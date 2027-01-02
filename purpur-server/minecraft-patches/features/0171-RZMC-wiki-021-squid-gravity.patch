@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:34:56 +0500
+Subject: [PATCH] RZMC v1.45: Restore gravity when squid flight ends
+
+---
+ net/minecraft/world/entity/animal/squid/Squid.java | 25 +++++++++++++++++++++-
+ 1 file changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/net/minecraft/world/entity/animal/squid/Squid.java b/net/minecraft/world/entity/animal/squid/Squid.java
+index ffb2c34..faba62f 100644
+--- a/net/minecraft/world/entity/animal/squid/Squid.java
++++ b/net/minecraft/world/entity/animal/squid/Squid.java
+@@ -64,6 +64,21 @@ public class Squid extends AgeableWaterCreature {
+     // Purpur end - Stop squids floating on top of water
+
+     // Purpur start - Flying squids! Oh my!
++    private boolean flightNoGravity;
++
++    @Override
++    public void setNoGravity(final boolean noGravity) {
++        // An explicit API change supersedes the temporary flight setting.
++        this.flightNoGravity = false;
++        super.setNoGravity(noGravity);
++    }
++
++    @Override
++    protected void addAdditionalSaveData(final net.minecraft.world.level.storage.ValueOutput output) {
++        super.addAdditionalSaveData(output);
++        if (this.flightNoGravity) output.discard("NoGravity");
++    }
++
+     public boolean canFly() {
+         return this.level().purpurConfig.squidsCanFly;
+     }
+@@ -194,8 +209,16 @@ public class Squid extends AgeableWaterCreature {
+             }
+         }
+
++        if (!this.wasTouchingWater && this.canFly()) {
++            if (!this.isNoGravity()) {
++                super.setNoGravity(true);
++                this.flightNoGravity = true;
++            }
++        } else if (this.flightNoGravity) {
++            super.setNoGravity(false);
++            this.flightNoGravity = false;
++        }
+         if (this.isInWater()) {
+-            if (canFly()) setNoGravity(!wasTouchingWater); // Purpur - Flying squids! Oh my!
+             if (this.tentacleMovement < Mth.PI) {
+                 float tentacleScale = this.tentacleMovement / Mth.PI;
+                 this.tentacleAngle = Mth.sin(tentacleScale * tentacleScale * Mth.PI) * Mth.PI * 0.25F;
