@@ -73,6 +73,16 @@ final class PrivateAgentKeyStore {
         return true;
     }
 
+    /** Delete only the verified local credential; never read key bytes or touch remote resources. */
+    static boolean removeExisting(Path container) throws IOException {
+        PrivateAgentKeyStore store = inspectContainer(container);
+        if (Files.notExists(store.directory, LinkOption.NOFOLLOW_LINKS)) return false;
+        store.requirePrivate(store.directory, true);
+        if (Files.notExists(store.keyFile, LinkOption.NOFOLLOW_LINKS)) return false;
+        store.requirePrivate(store.keyFile, false);
+        return Files.deleteIfExists(store.keyFile);
+    }
+
     /** Same privacy requirements for an operator-provisioned key as for a newly accepted key. */
     static String readExisting(Path container) throws IOException {
         PrivateAgentKeyStore store = inspectContainer(container);

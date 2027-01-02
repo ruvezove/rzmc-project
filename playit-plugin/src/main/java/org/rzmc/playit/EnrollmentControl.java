@@ -110,6 +110,10 @@ final class EnrollmentControl<T> {
         }
     }
 
+    void forgetStoppedEnrollment() {
+        if (canStartTransport()) owned = null;
+    }
+
     State cancel() {
         if (closed || owned == null) {
             return State.NO_ENROLLMENT;

@@ -18,12 +18,13 @@ import org.rzmc.playit.internal.ExperimentalPlayitEnrollment;
 public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
     private static final String USAGE =
         "Команды: /playit <status|transport-status|attach|detach|claim|claim status|claim cancel|"
-        + "start|stop agent|stop controller|autostart [toggle|on|off|status]>";
+        + "start|stop agent|stop controller|rmkey|autostart [toggle|on|off|status]>";
 
     private StatusProbe session;
     private OwnedProviderControl<ExperimentalPlayitTunnelService> control;
     private EnrollmentControl<ExperimentalPlayitEnrollment> enrollment;
     private BukkitTask handoff;
+    private BukkitTask keyRemoval;
 
     @Override
     public void onEnable() {
@@ -42,6 +43,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        cancelKeyRemoval();
         cancelHandoff();
         if (session != null) {
             session.disable();
@@ -100,6 +102,18 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             return true;
         }
 
+        if (keyRemoval != null) {
+            sender.sendMessage("Удаление ключа Playit выполняется.");
+            return true;
+        }
+        if (args.length == 1 && args[0].equalsIgnoreCase("rmkey")) {
+            if (!isActualLocalConsole(sender) || System.console() == null) {
+                sender.sendMessage("Удаление ключа доступно только физической консоли.");
+                return true;
+            }
+            requestKeyRemoval((ConsoleCommandSender) sender);
+            return true;
+        }
         if (args[0].equalsIgnoreCase("autostart")) {
             return autostartCommand(sender, args);
         }
@@ -202,6 +216,46 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
         }
         sender.sendMessage("Игровой транспорт Playit: " + state.name());
         return true;
+    }
+
+    private void requestKeyRemoval(ConsoleCommandSender sender) {
+        cancelHandoff();
+        control.stop();
+        enrollment.cancel();
+        if (finishKeyRemoval(sender)) return;
+        sender.sendMessage("Ожидание остановки агента и контроллера Playit.");
+        long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
+        keyRemoval = getServer().getScheduler().runTaskTimer(this, () -> {
+            if (System.nanoTime() >= deadline) {
+                cancelKeyRemoval();
+                sender.sendMessage("Ключ не удалён: остановка Playit не подтверждена.");
+            } else if (finishKeyRemoval(sender)) {
+                cancelKeyRemoval();
+            }
+        }, 1L, 20L);
+    }
+
+    private boolean finishKeyRemoval(ConsoleCommandSender sender) {
+        if (!control.canBeginEnrollment() || !enrollment.canStartTransport()) return false;
+        var result = ExperimentalPlayitEnrollment.removeLocalKey(getServer(), sender);
+        switch (result) {
+            case BUSY -> { return false; }
+            case REMOVED, ABSENT -> {
+                enrollment.forgetStoppedEnrollment();
+                session.detach();
+                sender.sendMessage(result == ExperimentalPlayitEnrollment.KeyRemoval.REMOVED
+                    ? "Локальный ключ Playit удалён." : "Локальный ключ Playit отсутствует.");
+            }
+            case BLOCKED -> sender.sendMessage("Удаление ключа Playit заблокировано.");
+            case ERROR_KEY_STORAGE -> sender.sendMessage("Не удалось удалить локальный ключ Playit.");
+        }
+        return true;
+    }
+
+    private void cancelKeyRemoval() {
+        BukkitTask pending = keyRemoval;
+        keyRemoval = null;
+        if (pending != null) pending.cancel();
     }
 
     private boolean autostartCommand(CommandSender sender, String[] args) {

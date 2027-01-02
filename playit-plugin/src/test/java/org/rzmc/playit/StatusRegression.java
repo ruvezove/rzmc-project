@@ -176,6 +176,8 @@ public final class StatusRegression {
         check(CommandSuggestions.suggest(new String[]{"claim","s"}, true).equals(java.util.List.of("status")), "claim status completion");
         check(!CommandSuggestions.suggest(new String[]{""}, false).contains("start"), "no management tab hint for readers");
         check(CommandSuggestions.suggest(new String[]{"autostart",""}, false).equals(java.util.List.of("status")), "read-only autostart completion");
+        check(CommandSuggestions.suggest(new String[]{"rm"}, true).equals(java.util.List.of("rmkey")), "local key removal completion");
+        check(CommandSuggestions.suggest(new String[]{"rm"}, false).isEmpty(), "key removal hidden for other callers");
         check(observer.attachmentStatus() == StatusProbe.State.DETACHED, "initial binding detached");
         check(control.start(false, true, true, true) == StatusProbe.State.DISABLED, "disabled");
         check(control.start(true, false, true, true) == StatusProbe.State.START_BLOCKED, "no test opt-in");
@@ -278,6 +280,11 @@ public final class StatusRegression {
         check(existingControl.status() == EnrollmentControl.State.CONTROL_REGISTERED && !existingControl.canStartTransport(), "registered control excludes game transport");
         check(existingControl.claim(console, true,true,true,true,true) == EnrollmentControl.State.CLAIM_BLOCKED, "duplicate control attempt refused");
         check(existing.begins == 1, "no duplicate control attempt");
+        existingControl.forgetStoppedEnrollment();
+        check(existingControl.status() == EnrollmentControl.State.CONTROL_REGISTERED, "cannot forget active enrollment");
+        existing.state = "STOPPED";
+        existingControl.forgetStoppedEnrollment();
+        check(existingControl.status() == EnrollmentControl.State.KEY_PRESENT, "reset returns to local metadata");
         check(existingControl.close(), "existing-key observer cleanup");
         check(enrollment.claim(console, false, true, true, true, true) == EnrollmentControl.State.DISABLED, "disabled claim");
         check(enrollment.claim(console, true, false, true, true, true) == EnrollmentControl.State.CLAIM_BLOCKED, "claim test opt-in required");

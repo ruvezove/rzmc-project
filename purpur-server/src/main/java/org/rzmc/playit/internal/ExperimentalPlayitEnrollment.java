@@ -43,6 +43,23 @@ public final class ExperimentalPlayitEnrollment {
         }
     }
 
+    public enum KeyRemoval { REMOVED, ABSENT, BUSY, BLOCKED, ERROR_KEY_STORAGE }
+
+    /** The exclusive lifecycle guard excludes an active or incompletely closed agent. */
+    public static KeyRemoval removeLocalKey(Server server, ConsoleCommandSender caller) {
+        if (caller == null || caller != server.getConsoleSender() || System.console() == null
+                || server.isStopping()) return KeyRemoval.BLOCKED;
+        if (!ExclusivePlayitAttempt.tryAcquire()) return KeyRemoval.BUSY;
+        try {
+            Path container = server.getWorldContainer().toPath().toAbsolutePath().normalize();
+            return PrivateAgentKeyStore.removeExisting(container) ? KeyRemoval.REMOVED : KeyRemoval.ABSENT;
+        } catch (IOException | RuntimeException unavailable) {
+            return KeyRemoval.ERROR_KEY_STORAGE;
+        } finally {
+            ExclusivePlayitAttempt.release();
+        }
+    }
+
     /** Local interactive OS console only; no logger, chat, claim-link getter or fallback. */
     public synchronized boolean beginClaim(ConsoleCommandSender caller, boolean explicitlyEnabled,
                                            boolean loopbackPolicyVerified) {

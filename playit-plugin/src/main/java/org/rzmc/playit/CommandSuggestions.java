@@ -11,7 +11,7 @@ final class CommandSuggestions {
         List<String> candidates;
         if (args.length == 1) {
             candidates = manage
-                ? List.of("status", "transport-status", "claim", "start", "stop", "autostart", "attach", "detach")
+                ? List.of("status", "transport-status", "claim", "start", "stop", "rmkey", "autostart", "attach", "detach")
                 : List.of("status", "transport-status", "claim", "autostart", "attach", "detach");
         } else if (args.length == 2) {
             candidates = switch (args[0].toLowerCase(Locale.ROOT)) {
