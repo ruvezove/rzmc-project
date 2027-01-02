@@ -82,6 +82,8 @@ public class ForwardingSocketCompatLayer implements SocketCompatLayer {
             var fut = new Bootstrap()
                     .group(agent.group)
                     .channel(agent.epoll ? EpollSocketChannel.class : NioSocketChannel.class)
+                .option(ChannelOption.TCP_NODELAY, true)
+                .option(ChannelOption.SO_KEEPALIVE, true)
                     .handler(new LocalBoundHandler((SocketChannel) ctx.channel()))
                     .option(ChannelOption.AUTO_READ, false)
                     .connect(targetAddress);

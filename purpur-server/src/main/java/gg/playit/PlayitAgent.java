@@ -52,6 +52,7 @@ public class PlayitAgent implements Closeable {
     public final ApiClient apiClient = new ApiClient();
     public final EventLoopGroup group;
     public final boolean epoll;
+    private final boolean minecraftOnly;
     public final Logger logger;
 
     private Channel controlChannel;
@@ -69,7 +70,13 @@ public class PlayitAgent implements Closeable {
     private String lastDomain;
 
     public PlayitAgent(Platform platform) {
+        this(platform, false);
+    }
+
+    /** Existing, operator-provisioned Minecraft TCP tunnels only. */
+    public PlayitAgent(Platform platform, boolean minecraftOnly) {
         this.platform = platform;
+        this.minecraftOnly = minecraftOnly;
         epoll = platform.shouldUseEpoll();
         if (epoll) {
             group = new EpollEventLoopGroup();
@@ -97,83 +104,85 @@ public class PlayitAgent implements Closeable {
         } catch (Exception e) {
             logger.warn("Failed to read agent key from file", e);
         }
-        try {
-            var path = platform.getCustomTunnelsConfigPath();
-            if (Files.exists(path)) {
-                var config = QDCSS.load(path);
-                var configMap = config.flatten();
-                for (var key: configMap.keySet()) {
-                    if (key.endsWith(".enabled")) {
-                        var tunnel = key.substring(0, key.length() - 8);
-                        try {
-                            if (config.getBoolean(key).orElse(false)) {
-                                var ip = config.get(tunnel + ".ip");
-                                if (ip.isEmpty()) {
-                                    logger.error("Tunnel lacks ip but is enabled: {}", tunnel);
-                                    continue;
-                                }
-                                var port = config.getInt(tunnel + ".port");
-                                if (port.isEmpty()) {
-                                    logger.error("Tunnel lacks port but is enabled: {}", tunnel);
-                                    continue;
-                                }
-                                var address = new InetSocketAddress(InetAddress.getByName(ip.get()), port.get());
-                                var protocol = config.get(tunnel + ".protocol");
-                                if (protocol.isEmpty()) {
-                                    logger.error("Tunnel lacks protocol but is enabled: {}", tunnel);
-                                    continue;
-                                }
-                                switch (protocol.get()) {
-                                    case "tcp":
-                                        var tcpLayer = new ForwardingSocketCompatLayer(tunnel, address, this);
-                                        compatLayerOverlay.put(tunnel, tcpLayer);
-                                        break;
-                                    case "udp":
-                                        var udpLayer = new ForwardingDatagramCompatLayer(tunnel, address, this);
-                                        compatLayerOverlay.put(tunnel, udpLayer);
-                                        break;
-                                    default:
-                                        logger.error("Invalid protocol for tunnel {}: {}", tunnel, protocol);
-                                }
-                            } else {
-                                compatLayerOverlay.put(tunnel, new DisabledCompatLayer());
-                            }
-                        } catch (QDCSS.BadValueException | UnknownHostException e) {
-                            logger.error("Error parsing config for tunnel {}", tunnel, e);
-                        }
-                    } else if (key.endsWith(".alloc")) {
-                        var tunnel = key.substring(0, key.length() - 6);
-                        var value = config.get(key).get();
-                        if (value.contains(":")) {
-                            var parts = value.split(":");
-                            if (parts.length != 2) {
-                                logger.error("Invalid allocation config {}: wrong amount of parts", key);
-                                continue;
-                            }
+        if (!minecraftOnly) {
+            try {
+                var path = platform.getCustomTunnelsConfigPath();
+                if (Files.exists(path)) {
+                    var config = QDCSS.load(path);
+                    var configMap = config.flatten();
+                    for (var key: configMap.keySet()) {
+                        if (key.endsWith(".enabled")) {
+                            var tunnel = key.substring(0, key.length() - 8);
                             try {
-                                var port = Integer.parseInt(parts[1]);
-                                if (port < 0 || port > 65535) {
-                                    logger.error("Invalid allocation config {}: invalid port number", key);
-                                    continue;
+                                if (config.getBoolean(key).orElse(false)) {
+                                    var ip = config.get(tunnel + ".ip");
+                                    if (ip.isEmpty()) {
+                                        logger.error("Tunnel lacks ip but is enabled: {}", tunnel);
+                                        continue;
+                                    }
+                                    var port = config.getInt(tunnel + ".port");
+                                    if (port.isEmpty()) {
+                                        logger.error("Tunnel lacks port but is enabled: {}", tunnel);
+                                        continue;
+                                    }
+                                    var address = new InetSocketAddress(InetAddress.getByName(ip.get()), port.get());
+                                    var protocol = config.get(tunnel + ".protocol");
+                                    if (protocol.isEmpty()) {
+                                        logger.error("Tunnel lacks protocol but is enabled: {}", tunnel);
+                                        continue;
+                                    }
+                                    switch (protocol.get()) {
+                                        case "tcp":
+                                            var tcpLayer = new ForwardingSocketCompatLayer(tunnel, address, this);
+                                            compatLayerOverlay.put(tunnel, tcpLayer);
+                                            break;
+                                        case "udp":
+                                            var udpLayer = new ForwardingDatagramCompatLayer(tunnel, address, this);
+                                            compatLayerOverlay.put(tunnel, udpLayer);
+                                            break;
+                                        default:
+                                            logger.error("Invalid protocol for tunnel {}: {}", tunnel, protocol);
+                                    }
+                                } else {
+                                    compatLayerOverlay.put(tunnel, new DisabledCompatLayer());
                                 }
-                                allocs.put(tunnel, new TunnelCreateUseAllocation("dedicated-ip", new TunnelCreateUseAllocationDedicatedIp(parts[0], port)));
-                            } catch (NumberFormatException e) {
+                            } catch (QDCSS.BadValueException | UnknownHostException e) {
                                 logger.error("Error parsing config for tunnel {}", tunnel, e);
                             }
-                        } else {
-                            allocs.put(tunnel, new TunnelCreateUseAllocation("region", new TunnelCreateUseAllocationRegion(value)));
+                        } else if (key.endsWith(".alloc")) {
+                            var tunnel = key.substring(0, key.length() - 6);
+                            var value = config.get(key).get();
+                            if (value.contains(":")) {
+                                var parts = value.split(":");
+                                if (parts.length != 2) {
+                                    logger.error("Invalid allocation config {}: wrong amount of parts", key);
+                                    continue;
+                                }
+                                try {
+                                    var port = Integer.parseInt(parts[1]);
+                                    if (port < 0 || port > 65535) {
+                                        logger.error("Invalid allocation config {}: invalid port number", key);
+                                        continue;
+                                    }
+                                    allocs.put(tunnel, new TunnelCreateUseAllocation("dedicated-ip", new TunnelCreateUseAllocationDedicatedIp(parts[0], port)));
+                                } catch (NumberFormatException e) {
+                                    logger.error("Error parsing config for tunnel {}", tunnel, e);
+                                }
+                            } else {
+                                allocs.put(tunnel, new TunnelCreateUseAllocation("region", new TunnelCreateUseAllocationRegion(value)));
+                            }
                         }
                     }
+                } else {
+                    var template = PlayitAgent.class.getResource("/config-template.css");
+                    try (var stream = template.openStream()) {
+                        Files.createDirectories(path.getParent());
+                        Files.writeString(path, new String(stream.readAllBytes(), StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+                    }
                 }
-            } else {
-                var template = PlayitAgent.class.getResource("/config-template.css");
-                try (var stream = template.openStream()) {
-                    Files.createDirectories(path.getParent());
-                    Files.writeString(path, new String(stream.readAllBytes(), StandardCharsets.UTF_8), StandardCharsets.UTF_8);
-                }
+            } catch (Exception e) {
+                logger.warn("Failed to read custom tunnels configuration", e);
             }
-        } catch (Exception e) {
-            logger.warn("Failed to read custom tunnels configuration", e);
         }
         if (secretKey == null) {
             claimCode = makeClaimCode();
@@ -181,6 +190,7 @@ public class PlayitAgent implements Closeable {
     }
 
     private SocketCompatLayer getSocketLayer(AgentTunnel tunnel) {
+        if (minecraftOnly) return null;
         if (compatLayerOverlay.get(tunnel.tunnel_type) instanceof SocketCompatLayer socketLayer) {
             return socketLayer;
         }
@@ -197,6 +207,7 @@ public class PlayitAgent implements Closeable {
     }
 
     private DatagramCompatLayer getDatagramLayer(AgentTunnel tunnel) {
+        if (minecraftOnly) return null;
         if (compatLayerOverlay.get(tunnel.tunnel_type) instanceof DatagramCompatLayer datagramLayer) {
             return datagramLayer;
         }
@@ -270,6 +281,7 @@ public class PlayitAgent implements Closeable {
     }
 
     private void setupTunnels() throws IOException, InterruptedException {
+        if (minecraftOnly) return; // The operator provisions the tunnel in Playit.
         var rundataResp = apiClient.agentsRundata();
         if (!(rundataResp instanceof AgentRundataResponse))
             throw new IOException("rundata error: " + rundataResp.toString());
@@ -349,6 +361,9 @@ public class PlayitAgent implements Closeable {
             throw new IOException("Error getting agent data: " + rundataResp.toString());
         }
         cachedRundata = (AgentRundataResponse) rundataResp;
+        if (minecraftOnly && cachedRundata.tunnels.stream().noneMatch(tunnel -> "minecraft-java".equals(tunnel.tunnel_type) && "tcp".equals(tunnel.proto))) {
+            throw new IOException("No existing Minecraft Java TCP tunnel configured");
+        }
         var resp = apiClient.agentsRoutingGet();
         if (!(resp instanceof AgentRoutingGetResponse))
             throw new IOException("agent routing error: " + resp.toString());
@@ -493,11 +508,12 @@ public class PlayitAgent implements Closeable {
                             keepaliveTimeout = timer.newTimeout(timeout.task(), 10, TimeUnit.SECONDS);
                         }, 10, TimeUnit.SECONDS);
                     }
-                    if (datagramChannelHandler == null) {
+                    if (!minecraftOnly && datagramChannelHandler == null) {
                         datagramChannelHandler = new DatagramChannelHandler();
                         sendPacket(ctx.channel(), new ControlRpcRequest(System.currentTimeMillis(), new SetupUdpChannelControlRequest(id)));
                     }
                 } else if (rpcResponse.content() instanceof UdpChannelDetailsControlResponse udpDetails) {
+                    if (minecraftOnly || datagramChannelHandler == null) return;
                     datagramChannelHandler.authKey = udpDetails.token();
                     datagramChannelHandler.dialAddress = udpDetails.tunnel_addr().address();
                     logger.info("dialing {} for UDP", udpDetails.tunnel_addr().address());
@@ -513,6 +529,8 @@ public class PlayitAgent implements Closeable {
                 Bootstrap b = new Bootstrap();
                 b.group(group);
                 b.channel(epoll ? EpollSocketChannel.class : NioSocketChannel.class);
+            b.option(ChannelOption.TCP_NODELAY, true);
+            b.option(ChannelOption.SO_KEEPALIVE, true);
                 b.handler(new ChannelInboundHandlerAdapter() {
                     @Override
                     public void channelActive(ChannelHandlerContext ctx) throws Exception {
@@ -525,7 +543,7 @@ public class PlayitAgent implements Closeable {
                                 var socketLayer = getSocketLayer(tunnel);
                                 if (socketLayer != null) {
                                     socketLayer.receivedConnection(newClient.connect_addr().address(), newClient.peer_addr().address(), (SocketChannel) ctx.channel());
-                                } else if ("minecraft-java".equals(tunnel.tunnel_type)) {
+                                } else if ("minecraft-java".equals(tunnel.tunnel_type) && (!minecraftOnly || "tcp".equals(tunnel.proto))) {
                                     platform.newMinecraftConnection(newClient.peer_addr().address(), (SocketChannel) ctx.channel());
                                 } else {
                                     logger.error("No protocol registered for tunnel ID {}! Closing connection!", tunnel.id);
