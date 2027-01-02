@@ -621,7 +621,7 @@ public class PurpurWorldConfig {
 
     public double azaleaGrowthChance = 0.0D;
     private void azaleaSettings() {
-        azaleaGrowthChance = getDouble("blocks.azalea.growth-chance", azaleaGrowthChance);
+        azaleaGrowthChance = getProbability("blocks.azalea.growth-chance", azaleaGrowthChance);
     }
 
     public int beaconLevelOne = 20;
@@ -811,7 +811,7 @@ public class PurpurWorldConfig {
 
     public double floweringAzaleaGrowthChance = 0.0D;
     private void floweringAzaleaSettings() {
-        floweringAzaleaGrowthChance = getDouble("blocks.flowering_azalea.growth-chance", floweringAzaleaGrowthChance);
+        floweringAzaleaGrowthChance = getProbability("blocks.flowering_azalea.growth-chance", floweringAzaleaGrowthChance);
     }
 
     public boolean furnaceUseLavaFromUnderneath = false;
