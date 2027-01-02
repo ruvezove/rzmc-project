@@ -51,3 +51,5 @@
 ## RZMC v1.40 playit v0.13
 
 - Added owner-controlled persisted autostart (default off), separate stop agent/controller, Russian console messages and context-sensitive tab completion. Startup does not bypass the existing game admission policy. 113 plugin model assertions and local TCP forwarding test passed.
+
+**BugFix v0.13:** Reissuing autostart on starts a stopped agent without duplicating a live or uncertain session.

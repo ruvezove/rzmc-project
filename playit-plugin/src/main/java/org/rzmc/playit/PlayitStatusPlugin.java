@@ -229,7 +229,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
         getConfig().set("autostart", next);
         saveConfig();
         sender.sendMessage("Автозапуск: " + (next ? "ВКЛЮЧЁН" : "ВЫКЛЮЧЕН"));
-        if (next && !current) requestGameStart(sender);
+        if (next && control.canBeginEnrollment()) requestGameStart(sender);
         if (!next) cancelHandoff();
         return true;
     }
