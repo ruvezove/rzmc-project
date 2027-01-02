@@ -26,8 +26,9 @@ public class PurpurCommand extends Command {
     @Override
     public List<String> tabComplete(CommandSender sender, String alias, String[] args, Location location) throws IllegalArgumentException {
         if (args.length == 1) {
+            String prefix = args[0].toLowerCase(java.util.Locale.ROOT);
             return Stream.of("reload", "version")
-                    .filter(arg -> arg.startsWith(args[0].toLowerCase()))
+                    .filter(arg -> arg.startsWith(prefix))
                     .collect(Collectors.toList());
         }
         return Collections.emptyList();
