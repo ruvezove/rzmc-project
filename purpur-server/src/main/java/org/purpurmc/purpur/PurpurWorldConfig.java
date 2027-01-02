@@ -388,11 +388,13 @@ public class PurpurWorldConfig {
             set("gameplay-mechanics.minecart.controllable.base-speed", oldDouble);
             ConfigurationSection section = getConfigurationSection("gameplay-mechanics.controllable-minecarts.block-speed");
             if (section != null) {
+                final boolean hasGrassBlock = section.contains("grass_block");
                 for (String key : section.getKeys(false)) {
-                    if ("grass-block".equals(key)) key = "grass_block"; // oopsie
+                    if (hasGrassBlock && "grass-block".equals(key)) continue;
+                    final String migratedKey = "grass-block".equals(key) ? "grass_block" : key;
                     oldDouble = section.getDouble(key, minecartControllableBaseSpeed);
                     set("gameplay-mechanics.controllable-minecarts.block-speed." + key, null);
-                    set("gameplay-mechanics.minecart.controllable.block-speed." + key, oldDouble);
+                    set("gameplay-mechanics.minecart.controllable.block-speed." + migratedKey, oldDouble);
                 }
                 set("gameplay-mechanics.controllable-minecarts.block-speed", null);
             }
