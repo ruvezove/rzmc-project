@@ -32,8 +32,8 @@ public final class ExperimentalPlayitEnrollment {
         if (this.attempt != null) return false;
         Console console = System.console();
         if (caller == null || caller != this.server.getConsoleSender() || console == null
-                || !MinecraftOnlyStartPolicy.allows(explicitlyEnabled, loopbackPolicyVerified,
-                    this.server.getOnlineMode(), this.server.hasWhitelist(), this.server.isWhitelistEnforced(),
+                || !LocalEnrollmentPolicy.allows(explicitlyEnabled, loopbackPolicyVerified,
+                    this.server.hasWhitelist(), this.server.isWhitelistEnforced(),
                     this.server.isStopping(), this.server.getIp(), this.server.getPort())) {
             this.state = State.BLOCKED;
             return false;

@@ -98,17 +98,16 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
 
             boolean enabled = getConfig().getBoolean("enabled", false);
             boolean testOptIn = getConfig().getBoolean("allow-experimental-loopback-test", false);
-            boolean policyEligible = TestPolicy.eligible(getServer());
             if (args[0].equalsIgnoreCase("claim")) {
                 EnrollmentControl.State state = enrollment.claim((ConsoleCommandSender) sender,
-                    enabled, testOptIn, true, policyEligible, control.canBeginEnrollment());
+                    enabled, testOptIn, true, TestPolicy.enrollmentEligible(getServer()), control.canBeginEnrollment());
                 sender.sendMessage("Playit enrollment: " + state.name());
             } else {
                 if (!enrollment.canStartTransport()) {
                     sender.sendMessage("Playit adapter: START_BLOCKED_ENROLLMENT_BUSY");
                     return true;
                 }
-                StatusProbe.State state = control.start(enabled, testOptIn, true, policyEligible);
+                StatusProbe.State state = control.start(enabled, testOptIn, true, TestPolicy.eligible(getServer()));
                 if (state == StatusProbe.State.START_REQUESTED ||
                         (state == StatusProbe.State.START_BLOCKED && control.hasOwnedProvider())) {
                     // Observation is not a second start; attaches only if registration exists.

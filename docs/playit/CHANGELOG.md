@@ -23,3 +23,7 @@
 ## RZMC v1.40 playit v0.06
 
 - Added original separate RZMC Playit management plugin, with explicit console commands for enrollment/start/stop and truthful status, using canonical core classes as compile-only dependencies. 90 isolated plugin tests passed; offline standalone JAR build passed.
+
+## RZMC v1.40 playit v0.07
+
+- Separate local-console agent enrollment from Minecraft game authentication. Public game transport retains its independent admission policy. Source compilation passed; 6 core separation checks and 96 plugin model assertions passed offline.

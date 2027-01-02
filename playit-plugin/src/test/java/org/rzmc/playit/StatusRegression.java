@@ -288,7 +288,13 @@ public final class StatusRegression {
         check(enrollment.status() == EnrollmentControl.State.DISABLED && !enrollment.canStartTransport(), "closed claim lifecycle");
 
         check(TestPolicy.eligible(server(true,true,true,"127.0.0.1",25565,false)), "isolated local policy");
-        check(!TestPolicy.eligible(server(false,true,true,"127.0.0.1",25565,false)), "requires online-mode");
+        check(!TestPolicy.eligible(server(false,true,true,"127.0.0.1",25565,false)), "transport requires online-mode");
+        check(TestPolicy.enrollmentEligible(server(false,true,true,"127.0.0.1",25565,false)), "local enrollment independent of game authentication");
+        check(!TestPolicy.enrollmentEligible(server(false,false,true,"127.0.0.1",25565,false)), "enrollment requires whitelist");
+        check(!TestPolicy.enrollmentEligible(server(false,true,false,"127.0.0.1",25565,false)), "enrollment requires enforcement");
+        check(!TestPolicy.enrollmentEligible(server(false,true,true,"192.0.2.1",25565,false)), "enrollment nonloopback refused");
+        check(!TestPolicy.enrollmentEligible(server(false,true,true,"127.0.0.1",0,false)), "enrollment invalid port refused");
+        check(!TestPolicy.enrollmentEligible(server(false,true,true,"127.0.0.1",25565,true)), "enrollment stopping refused");
         check(!TestPolicy.eligible(server(true,false,true,"127.0.0.1",25565,false)), "requires whitelist");
         check(!TestPolicy.eligible(server(true,true,false,"127.0.0.1",25565,false)), "requires enforcement");
         check(!TestPolicy.eligible(server(true,true,true,"",25565,false)), "wildcard refused");
