@@ -417,10 +417,14 @@ public class PurpurWorldConfig {
         minecartControllableBlockSpeeds.clear();
         if (section != null) {
             for (String key : section.getKeys(false)) {
-                Block block = BuiltInRegistries.BLOCK.getValue(Identifier.parse(key));
-                if (block != Blocks.AIR) {
-                    minecartControllableBlockSpeeds.put(block, section.getDouble(key, minecartControllableBaseSpeed));
+                final Identifier id = Identifier.tryParse(key);
+                final Block block = id == null ? null : BuiltInRegistries.BLOCK.getValue(id);
+                if (block == null || block == Blocks.AIR) {
+                    PurpurConfig.log(Level.WARNING, "Ignoring invalid gameplay-mechanics.minecart.controllable.block-speed."
+                        + key + " in " + worldName + ". Expected a registered surface block");
+                    continue;
                 }
+                minecartControllableBlockSpeeds.put(block, section.getDouble(key, minecartControllableBaseSpeed));
             }
         }
         poweredRailBoostModifier = getDouble("gameplay-mechanics.minecart.powered-rail.boost-modifier", poweredRailBoostModifier);
