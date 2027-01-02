@@ -300,23 +300,34 @@ public class PurpurConfig {
     public static String uptimeMinutes = "%02d minutes, and ";
     public static String uptimeSecond = "%02d second";
     public static String uptimeSeconds = "%02d seconds";
+    private static <E extends Enum<E>> E commandOption(String path, E fallback) {
+        final String raw = getString(path, fallback.name());
+        try {
+            return Enum.valueOf(fallback.getDeclaringClass(), raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException invalid) {
+            log(Level.WARNING, "Invalid " + path + ". Expected "
+                + java.util.Arrays.toString(fallback.getDeclaringClass().getEnumConstants()) + ", using " + fallback.name());
+            return fallback;
+        }
+    }
+
     private static void commandSettings() {
         commandRamBarTitle = getString("settings.command.rambar.title", commandRamBarTitle);
-        commandRamBarProgressOverlay = BossBar.Overlay.valueOf(getString("settings.command.rambar.overlay", commandRamBarProgressOverlay.name()));
-        commandRamBarProgressColorGood = BossBar.Color.valueOf(getString("settings.command.rambar.progress-color.good", commandRamBarProgressColorGood.name()));
-        commandRamBarProgressColorMedium = BossBar.Color.valueOf(getString("settings.command.rambar.progress-color.medium", commandRamBarProgressColorMedium.name()));
-        commandRamBarProgressColorLow = BossBar.Color.valueOf(getString("settings.command.rambar.progress-color.low", commandRamBarProgressColorLow.name()));
+        commandRamBarProgressOverlay = commandOption("settings.command.rambar.overlay", commandRamBarProgressOverlay);
+        commandRamBarProgressColorGood = commandOption("settings.command.rambar.progress-color.good", commandRamBarProgressColorGood);
+        commandRamBarProgressColorMedium = commandOption("settings.command.rambar.progress-color.medium", commandRamBarProgressColorMedium);
+        commandRamBarProgressColorLow = commandOption("settings.command.rambar.progress-color.low", commandRamBarProgressColorLow);
         commandRamBarTextColorGood = getString("settings.command.rambar.text-color.good", commandRamBarTextColorGood);
         commandRamBarTextColorMedium = getString("settings.command.rambar.text-color.medium", commandRamBarTextColorMedium);
         commandRamBarTextColorLow = getString("settings.command.rambar.text-color.low", commandRamBarTextColorLow);
         commandRamBarTickInterval = getInt("settings.command.rambar.tick-interval", commandRamBarTickInterval);
 
         commandTPSBarTitle = getString("settings.command.tpsbar.title", commandTPSBarTitle);
-        commandTPSBarProgressOverlay = BossBar.Overlay.valueOf(getString("settings.command.tpsbar.overlay", commandTPSBarProgressOverlay.name()));
-        commandTPSBarProgressFillMode = TPSBarTask.FillMode.valueOf(getString("settings.command.tpsbar.fill-mode", commandTPSBarProgressFillMode.name()));
-        commandTPSBarProgressColorGood = BossBar.Color.valueOf(getString("settings.command.tpsbar.progress-color.good", commandTPSBarProgressColorGood.name()));
-        commandTPSBarProgressColorMedium = BossBar.Color.valueOf(getString("settings.command.tpsbar.progress-color.medium", commandTPSBarProgressColorMedium.name()));
-        commandTPSBarProgressColorLow = BossBar.Color.valueOf(getString("settings.command.tpsbar.progress-color.low", commandTPSBarProgressColorLow.name()));
+        commandTPSBarProgressOverlay = commandOption("settings.command.tpsbar.overlay", commandTPSBarProgressOverlay);
+        commandTPSBarProgressFillMode = commandOption("settings.command.tpsbar.fill-mode", commandTPSBarProgressFillMode);
+        commandTPSBarProgressColorGood = commandOption("settings.command.tpsbar.progress-color.good", commandTPSBarProgressColorGood);
+        commandTPSBarProgressColorMedium = commandOption("settings.command.tpsbar.progress-color.medium", commandTPSBarProgressColorMedium);
+        commandTPSBarProgressColorLow = commandOption("settings.command.tpsbar.progress-color.low", commandTPSBarProgressColorLow);
         commandTPSBarTextColorGood = getString("settings.command.tpsbar.text-color.good", commandTPSBarTextColorGood);
         commandTPSBarTextColorMedium = getString("settings.command.tpsbar.text-color.medium", commandTPSBarTextColorMedium);
         commandTPSBarTextColorLow = getString("settings.command.tpsbar.text-color.low", commandTPSBarTextColorLow);
@@ -329,8 +340,8 @@ public class PurpurConfig {
             compassTitle = DEFAULT_COMPASS_BAR_TITLE;
         }
         commandCompassBarTitle = compassTitle;
-        commandCompassBarProgressOverlay = BossBar.Overlay.valueOf(getString("settings.command.compass.overlay", commandCompassBarProgressOverlay.name()));
-        commandCompassBarProgressColor = BossBar.Color.valueOf(getString("settings.command.compass.progress-color", commandCompassBarProgressColor.name()));
+        commandCompassBarProgressOverlay = commandOption("settings.command.compass.overlay", commandCompassBarProgressOverlay);
+        commandCompassBarProgressColor = commandOption("settings.command.compass.progress-color", commandCompassBarProgressColor);
         commandCompassBarProgressPercent = (float) getDouble("settings.command.compass.percent", commandCompassBarProgressPercent);
         commandCompassBarTickInterval = getInt("settings.command.compass.tick-interval", commandCompassBarTickInterval);
 
