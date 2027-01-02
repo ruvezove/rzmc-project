@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:34:58 +0500
+Subject: [PATCH] RZMC v1.47: Persist the individual dolphin aggression trait
+
+---
+ net/minecraft/world/entity/animal/dolphin/Dolphin.java | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/net/minecraft/world/entity/animal/dolphin/Dolphin.java b/net/minecraft/world/entity/animal/dolphin/Dolphin.java
+index 8ad5909..2a34e1c 100644
+--- a/net/minecraft/world/entity/animal/dolphin/Dolphin.java
++++ b/net/minecraft/world/entity/animal/dolphin/Dolphin.java
+@@ -243,4 +243,5 @@ public class Dolphin extends AgeableWaterCreature {
+         super.addAdditionalSaveData(output);
+         output.putBoolean("GotFish", this.gotFish());
++        output.putBoolean("Purpur.NaturallyAggressiveToPlayers", this.isNaturallyAggressiveToPlayers);
+         output.putInt("Moistness", this.getMoistnessLevel());
+     }
+@@ -250,4 +251,5 @@ public class Dolphin extends AgeableWaterCreature {
+         super.readAdditionalSaveData(input);
+         this.setGotFish(input.getBooleanOr("GotFish", false));
++        this.isNaturallyAggressiveToPlayers = input.getBooleanOr("Purpur.NaturallyAggressiveToPlayers", this.isNaturallyAggressiveToPlayers);
+         this.setMoisntessLevel(input.getIntOr("Moistness", 2400));
+     }
