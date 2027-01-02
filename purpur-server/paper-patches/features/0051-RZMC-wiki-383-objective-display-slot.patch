@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:30:26 +0500
+Subject: [PATCH] RZMC v1.43: Keep an unchanged scoreboard display slot
+
+---
+ .../java/org/bukkit/craftbukkit/scoreboard/CraftObjective.java    | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftObjective.java b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftObjective.java
+index f1a8529..59eb855 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftObjective.java
++++ b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftObjective.java
+@@ -90,12 +90,12 @@ final class CraftObjective extends CraftScoreboardComponent implements Objective
+         Scoreboard board = this.getScoreboard().getHandle();
+
++        net.minecraft.world.scores.DisplaySlot target = slot == null ? null : CraftScoreboardTranslations.fromBukkitSlot(slot);
+         for (net.minecraft.world.scores.DisplaySlot displaySlot : net.minecraft.world.scores.DisplaySlot.values()) {
+-            if (board.getDisplayObjective(displaySlot) == this.objective) {
++            if (displaySlot != target && board.getDisplayObjective(displaySlot) == this.objective) {
+                 board.setDisplayObjective(displaySlot, null);
+             }
+         }
+-        if (slot != null) {
+-            net.minecraft.world.scores.DisplaySlot displaySlot = CraftScoreboardTranslations.fromBukkitSlot(slot);
+-            board.setDisplayObjective(displaySlot, this.getHandle());
++        if (target != null && board.getDisplayObjective(target) != this.objective) {
++            board.setDisplayObjective(target, this.objective);
+         }
+     }
