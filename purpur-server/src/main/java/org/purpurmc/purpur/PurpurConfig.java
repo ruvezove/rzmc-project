@@ -364,6 +364,21 @@ public class PurpurConfig {
     public static int weepingVinesMaxGrowthAge = 25;
     public static boolean magmaBlockReverseBubbleColumnFlow = false;
     public static boolean soulSandBlockReverseBubbleColumnFlow = false;
+    private static int growthAge(String path) {
+        config.addDefault(path, 25);
+        Object raw = config.get(path);
+        if (raw instanceof Number number) {
+            double age = number.doubleValue();
+            if (age == Math.rint(age) && Double.isFinite(age)) {
+                int bounded = Math.clamp((long) age, 0, 25);
+                if (age != bounded) log(Level.WARNING, path + " must be between 0 and 25. Using " + bounded);
+                return bounded;
+            }
+        }
+        log(Level.WARNING, path + " must be a whole number between 0 and 25. Using 25");
+        return 25;
+    }
+
     private static void blockSettings() {
         if (version < 3) {
             boolean oldValue = getBoolean("settings.barrel.packed-barrels", true);
@@ -423,30 +438,10 @@ public class PurpurConfig {
         });
         grindstoneRemoveAttributes = getBoolean("settings.blocks.grindstone.remove-attributes", grindstoneRemoveAttributes);
         grindstoneRemoveDisplay = getBoolean("settings.blocks.grindstone.remove-name-and-lore", grindstoneRemoveDisplay);
-        caveVinesMaxGrowthAge = getInt("settings.blocks.cave_vines.max-growth-age", caveVinesMaxGrowthAge);
-        if (caveVinesMaxGrowthAge > 25) {
-            caveVinesMaxGrowthAge = 25;
-            log(Level.WARNING, "blocks.cave_vines.max-growth-age is set to above maximum allowed value of 25");
-            log(Level.WARNING, "Using value of 25 to prevent issues");
-        }
-        kelpMaxGrowthAge = getInt("settings.blocks.kelp.max-growth-age", kelpMaxGrowthAge);
-        if (kelpMaxGrowthAge > 25) {
-            kelpMaxGrowthAge = 25;
-            log(Level.WARNING, "blocks.kelp.max-growth-age is set to above maximum allowed value of 25");
-            log(Level.WARNING, "Using value of 25 to prevent issues");
-        }
-        twistingVinesMaxGrowthAge = getInt("settings.blocks.twisting_vines.max-growth-age", twistingVinesMaxGrowthAge);
-        if (twistingVinesMaxGrowthAge > 25) {
-            twistingVinesMaxGrowthAge = 25;
-            log(Level.WARNING, "blocks.twisting_vines.max-growth-age is set to above maximum allowed value of 25");
-            log(Level.WARNING, "Using value of 25 to prevent issues");
-        }
-        weepingVinesMaxGrowthAge = getInt("settings.blocks.weeping_vines.max-growth-age", weepingVinesMaxGrowthAge);
-        if (weepingVinesMaxGrowthAge > 25) {
-            weepingVinesMaxGrowthAge = 25;
-            log(Level.WARNING, "blocks.weeping_vines.max-growth-age is set to above maximum allowed value of 25");
-            log(Level.WARNING, "Using value of 25 to prevent issues");
-        }
+        caveVinesMaxGrowthAge = growthAge("settings.blocks.cave_vines.max-growth-age");
+        kelpMaxGrowthAge = growthAge("settings.blocks.kelp.max-growth-age");
+        twistingVinesMaxGrowthAge = growthAge("settings.blocks.twisting_vines.max-growth-age");
+        weepingVinesMaxGrowthAge = growthAge("settings.blocks.weeping_vines.max-growth-age");
         magmaBlockReverseBubbleColumnFlow = getBoolean("settings.blocks.magma-block.reverse-bubble-column-flow", magmaBlockReverseBubbleColumnFlow);
         soulSandBlockReverseBubbleColumnFlow = getBoolean("settings.blocks.soul-sand.reverse-bubble-column-flow", soulSandBlockReverseBubbleColumnFlow);
     }
