@@ -1,6 +1,6 @@
 # RZMC Playit adapter (Phase 3, experimental)
 
-Version 0.07-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
+Version 0.08-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
 
 ## Configuration and ownership
 
@@ -15,13 +15,13 @@ Version 0.07-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adap
 
 | Command | Meaning |
 |---|---|
-| `/rzmc-playit claim reviewed-loopback-policy` | Explicit local-console request for official enrollment. Core requires an actual interactive OS console; otherwise blocks. The core's enrollment uses its private provisioning mechanism; no claim URL or credential is passed through chat/logger/status. CLAIM_REQUESTED is queued, not accepted. |
-| `/rzmc-playit claim-status` | Fixed enrollment state only. ACCEPTED is provider-reported owner-approved enrollment, not a connected Minecraft tunnel. |
-| `/rzmc-playit cancel-claim` | Local console requests cancellation of the owned enrollment, not a confirmed completion. |
-| `/rzmc-playit start reviewed-loopback-policy` | Explicit local-console request to start the already-provisioned matching experimental core transport. Core independently validates the test policy; START_REQUESTED means queued only. |
-| `/rzmc-playit status` | Fixed canonical provider state. UNVERIFIED is not RUNNING. |
-| `/rzmc-playit attach` / `detach` | Local observation binding to existing exact registration owned by this plugin. No external action. |
-| `/rzmc-playit stop` | Local console requests async stop of this plugin's exact owned transport even while STARTING/UNVERIFIED. STOP_REQUESTED is not completion. |
+| `/playit claim` | Explicit local-console request for official enrollment. Core requires an actual interactive OS console; otherwise blocks. The core's enrollment uses its private provisioning mechanism; no claim URL or credential is passed through chat/logger/status. CLAIM_REQUESTED is queued, not accepted. |
+| `/playit claim status` | Fixed enrollment state only. ACCEPTED is provider-reported owner-approved enrollment, not a connected Minecraft tunnel. |
+| `/playit claim cancel` | Local console requests cancellation of the owned enrollment, not a confirmed completion. |
+| `/playit start reviewed-loopback-policy` | Explicit local-console request to start the already-provisioned matching experimental core transport. Core independently validates the test policy; START_REQUESTED means queued only. |
+| `/playit status` | Core attachment only: DETACHED or ATTACHED. Use /playit transport-status for provider state; UNVERIFIED is not RUNNING. |
+| `/playit attach` / `detach` | Local observation binding to existing exact registration owned by this plugin. No external action. |
+| `/playit stop` | Local console requests async stop of this plugin's exact owned transport even while STARTING/UNVERIFIED. STOP_REQUESTED is not completion. |
 
 Owner provides/approves provisioning directly using the official service. The core uses its private local agent-key storage (relative path `playit/agent_key.txt` at the server world-container root); the adapter never accepts, reads, copies, prints or logs credentials. After successful manual enrollment, the owner creates the appropriate Minecraft Java tunnel directly in the official Playit dashboard before explicitly requesting transport start. No claim is automatic. The plugin never creates/chooses a public address, manages arbitrary routes, or validates external connectivity. If there is no interactive OS console and no already provisioned identity, enrollment is blocked; do not paste identity material into Minecraft commands.
 

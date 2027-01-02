@@ -27,3 +27,7 @@
 ## RZMC v1.40 playit v0.07
 
 - Separate local-console agent enrollment from Minecraft game authentication. Public game transport retains its independent admission policy. Source compilation passed; 6 core separation checks and 96 plugin model assertions passed offline.
+
+## RZMC v1.40 playit v0.08
+
+- Simplified Playit command interface; /playit is primary (old alias retained). Enrollment and attachment status are distinct from actual tunnel status; local-console operation and independent admission checks preserved. 99 plugin model assertions passed.

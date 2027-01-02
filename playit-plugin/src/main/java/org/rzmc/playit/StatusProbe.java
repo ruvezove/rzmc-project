@@ -85,6 +85,18 @@ final class StatusProbe {
         }
     }
 
+    /** Reports the exact owned core binding independently of transport readiness. */
+    State attachmentStatus() {
+        if (!enabled || attached == null) return State.DETACHED;
+        try {
+            if (lookup().provider() == attached) return State.ATTACHED;
+        } catch (RuntimeException | LinkageError ignored) {
+            // A stale or failed registration is never considered attached.
+        }
+        attached = null;
+        return State.DETACHED;
+    }
+
     State status() {
         if (!enabled) {
             return State.DISABLED;

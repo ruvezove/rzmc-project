@@ -13,8 +13,8 @@ import org.rzmc.playit.internal.ExperimentalPlayitEnrollment;
 
 public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
     private static final String USAGE =
-        "Usage: /rzmc-playit <status|attach|detach|stop|claim-status|cancel-claim|"
-        + "start reviewed-loopback-policy|claim reviewed-loopback-policy>";
+        "Usage: /playit <status|transport-status|attach|detach|stop|claim|claim status|claim cancel|"
+        + "start reviewed-loopback-policy>";
 
     private StatusProbe session;
     private OwnedProviderControl<ExperimentalPlayitTunnelService> control;
@@ -74,7 +74,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!command.getName().equalsIgnoreCase("rzmc-playit")) {
+        if (!command.getName().equalsIgnoreCase("playit") && !command.getName().equalsIgnoreCase("rzmc-playit")) {
             return false;
         }
         if (!CommandPolicy.mayView(sender)) {
@@ -86,13 +86,27 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
             return true;
         }
 
+        if (args.length == 2 && args[0].equalsIgnoreCase("claim") && args[1].equalsIgnoreCase("status")) {
+            sender.sendMessage("Playit enrollment: " + enrollment.status().name());
+            return true;
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("claim") && args[1].equalsIgnoreCase("cancel")) {
+            if (!isActualLocalConsole(sender)) {
+                sender.sendMessage("Only the local server console may cancel enrollment.");
+                return true;
+            }
+            sender.sendMessage("Playit enrollment: " + enrollment.cancel().name());
+            return true;
+        }
         if (args[0].equalsIgnoreCase("start") || args[0].equalsIgnoreCase("claim")) {
             if (!isActualLocalConsole(sender)) {
                 sender.sendMessage("Only the local server console may request an experimental action.");
                 return true;
             }
-            if (args.length != 2 || !args[1].equals("reviewed-loopback-policy")) {
-                sender.sendMessage("Action blocked: explicit reviewed-loopback-policy acknowledgement required.");
+            boolean claim = args[0].equalsIgnoreCase("claim");
+            boolean reviewed = args.length == 2 && args[1].equals("reviewed-loopback-policy");
+            if ((!claim && !reviewed) || (claim && args.length != 1 && !reviewed)) {
+                sender.sendMessage(claim ? USAGE : "Action blocked: explicit reviewed-loopback-policy acknowledgement required.");
                 return true;
             }
 
@@ -137,6 +151,9 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
 
         StatusProbe.State state;
         if (args[0].equalsIgnoreCase("status")) {
+            sender.sendMessage("Playit core link: " + session.attachmentStatus().name());
+            return true;
+        } else if (args[0].equalsIgnoreCase("transport-status")) {
             state = session.status();
         } else if (args[0].equalsIgnoreCase("attach")) {
             state = session.attach();

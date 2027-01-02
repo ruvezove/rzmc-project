@@ -1,12 +1,13 @@
 name: RZMCPlayitStatus
-version: '0.07-SNAPSHOT'
+version: '0.08-SNAPSHOT'
 main: org.rzmc.playit.PlayitStatusPlugin
 api-version: '26.3'
 description: Explicit experimental RZMC-owned Playit service management
 commands:
-  rzmc-playit:
+  playit:
+    aliases: [rzmc-playit]
     description: Status, explicit experimental service requests or enrollment requests
-    usage: /rzmc-playit <status|attach|detach|stop|claim-status|cancel-claim|start reviewed-loopback-policy|claim reviewed-loopback-policy>
+    usage: /playit <status|transport-status|attach|detach|stop|claim|claim status|claim cancel|start reviewed-loopback-policy>
     permission: rzmc.playit.status
 permissions:
   rzmc.playit.status:

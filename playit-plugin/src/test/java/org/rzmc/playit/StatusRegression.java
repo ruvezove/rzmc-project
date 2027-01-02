@@ -170,6 +170,7 @@ public final class StatusRegression {
 
         check(registry.factories == 0 && registry.queries == 0, "load has no provider side effects");
         check(observer.status() == StatusProbe.State.DETACHED, "initial detached");
+        check(observer.attachmentStatus() == StatusProbe.State.DETACHED, "initial binding detached");
         check(control.start(false, true, true, true) == StatusProbe.State.DISABLED, "disabled");
         check(control.start(true, false, true, true) == StatusProbe.State.START_BLOCKED, "no test opt-in");
         check(control.start(true, true, false, true) == StatusProbe.State.START_BLOCKED, "no owner review");
@@ -188,6 +189,7 @@ public final class StatusRegression {
         check(registry.factories == 1 && registry.registrationsMade == 1 && provider.starts == 1, "one owned instance");
         check(observer.attach() == StatusProbe.State.ATTACHED, "owned explicit observer binding");
         check(observer.status() == StatusProbe.State.UNVERIFIED, "not running merely because queued");
+        check(observer.attachmentStatus() == StatusProbe.State.ATTACHED, "binding attached independently of readiness");
         check(control.start(true, true, true, true) == StatusProbe.State.START_BLOCKED, "duplicate unverified attempt refused");
         check(provider.starts == 1, "duplicate did not invoke provider");
         provider.state = "RUNNING";
@@ -197,6 +199,7 @@ public final class StatusRegression {
         check(provider.stops == 1, "stop targeted only owned instance");
         check(observer.status() == StatusProbe.State.STOPPING, "async stop not completion");
         check(observer.detach() == StatusProbe.State.DETACHED, "detach doesn't touch provider");
+        check(observer.attachmentStatus() == StatusProbe.State.DETACHED, "explicit core link detached");
         check(provider.stops == 1, "no detach-stop side effect");
         check(observer.attach() == StatusProbe.State.ATTACHED, "reattach");
         provider.state = "unrecognized value";
