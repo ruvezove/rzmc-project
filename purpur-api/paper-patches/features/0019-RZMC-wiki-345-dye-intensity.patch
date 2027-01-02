@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:44:39 +0500
+Subject: [PATCH] RZMC v1.62: Match vanilla dye intensity and rounding in the color API
+
+---
+ src/main/java/org/bukkit/Color.java | 18 +++++++++---------
+ 1 file changed, 9 insertions(+), 9 deletions(-)
+
+diff --git a/src/main/java/org/bukkit/Color.java b/src/main/java/org/bukkit/Color.java
+index ccc0e9e..c0e8c96 100644
+--- a/src/main/java/org/bukkit/Color.java
++++ b/src/main/java/org/bukkit/Color.java
+@@ -420,15 +420,15 @@ public final class Color implements ConfigurationSerializable, ARGBLike {
+             totalMax += Math.max(Math.max(color.getRed(), color.getGreen()), color.getBlue());
+         }
+
+-        final float averageRed = totalRed / (colors.length + 1);
+-        final float averageGreen = totalGreen / (colors.length + 1);
+-        final float averageBlue = totalBlue / (colors.length + 1);
+-        final float averageMax = totalMax / (colors.length + 1);
+-
+-        final float maximumOfAverages = Math.max(Math.max(averageRed, averageGreen), averageBlue);
+-        final float gainFactor = averageMax / maximumOfAverages;
+-
+-        return Color.fromRGB((int) (averageRed * gainFactor), (int) (averageGreen * gainFactor), (int) (averageBlue * gainFactor));
++        // Match DyedItemColor: truncate channels first, but retain fractional intensity.
++        final int count = colors.length + 1;
++        final int red = totalRed / count;
++        final int green = totalGreen / count;
++        final int blue = totalBlue / count;
++        final float intensity = (float) totalMax / count;
++        final float maximum = Math.max(red, Math.max(green, blue));
++        if (maximum == 0.0F) return Color.BLACK;
++        return Color.fromRGB((int) (red * intensity / maximum), (int) (green * intensity / maximum), (int) (blue * intensity / maximum));
+     }
+
+     @Override
