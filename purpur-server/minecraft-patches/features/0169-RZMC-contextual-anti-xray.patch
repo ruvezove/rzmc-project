@@ -1,0 +1,206 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Subject: [PATCH] RZMC contextual anti-xray packet lifecycle
+
+diff --git a/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java b/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
+index 219ea04..259745c 100644
+--- a/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
++++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
+@@ -40,6 +40,8 @@ public class ClientboundLevelChunkPacketData {
+     );
+     private final Map<Heightmap.Types, long[]> heightmaps;
+     private final byte[] buffer;
++    private boolean rzmcContextualProjected;
++    public boolean rzmcContextualProjected() { return this.rzmcContextualProjected; }
+     private final List<ClientboundLevelChunkPacketData.BlockEntityInfo> blockEntitiesData;
+     // Paper start - Handle oversized block entities in chunks
+     private final java.util.List<net.minecraft.network.protocol.Packet<?>> extraPackets = new java.util.ArrayList<>();
+@@ -67,17 +69,22 @@ public class ClientboundLevelChunkPacketData {
+         this(levelChunk, null);
+     }
+     public ClientboundLevelChunkPacketData(final LevelChunk levelChunk, final io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo) {
+-        // Paper end - Anti-Xray - Add chunk packet info
++        this(levelChunk, chunkPacketInfo, null);
++    }
++    public ClientboundLevelChunkPacketData(final LevelChunk levelChunk, final io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo, final @Nullable LevelChunkSection[] contextualSections) {
++        // Keep the native packet layout, lighting, heightmaps and ordinary Anti-Xray metadata.
++        final LevelChunkSection[] sections = contextualSections == null ? levelChunk.getSections() : contextualSections;
++        this.rzmcContextualProjected = contextualSections != null;
+         this.heightmaps = levelChunk.getHeightmaps()
+             .stream()
+             .filter(entryx -> ((Heightmap.Types)entryx.getKey()).sendToClient())
+             .collect(Collectors.toMap(Entry::getKey, entryx -> (long[])((Heightmap)entryx.getValue()).getRawData().clone()));
+-        this.buffer = new byte[calculateChunkSize(levelChunk)];
++        this.buffer = new byte[calculateChunkSize(sections)];
+         // Paper start - Anti-Xray - Add chunk packet info
+         if (chunkPacketInfo != null) {
+             chunkPacketInfo.setBuffer(this.buffer);
+         }
+-        extractChunkData(new FriendlyByteBuf(this.getWriteBuffer()), levelChunk, chunkPacketInfo);
++        extractChunkData(new FriendlyByteBuf(this.getWriteBuffer()), sections, chunkPacketInfo);
+         this.blockEntitiesData = Lists.newArrayList();
+         int totalTileEntities = 0; // Paper - Handle oversized block entities in chunks
+ 
+@@ -124,10 +131,10 @@ public class ClientboundLevelChunkPacketData {
+         return new ClientboundLevelChunkPacketData(maps, data, List.of());
+     }
+ 
+-    private static int calculateChunkSize(final LevelChunk chunk) {
++    private static int calculateChunkSize(final LevelChunkSection[] sections) {
+         int total = 0;
+ 
+-        for (LevelChunkSection section : chunk.getSections()) {
++        for (LevelChunkSection section : sections) {
+             total += section.getSerializedSize();
+         }
+ 
+@@ -146,8 +153,11 @@ public class ClientboundLevelChunkPacketData {
+         extractChunkData(buffer, chunk, null);
+     }
+     public static void extractChunkData(final FriendlyByteBuf buffer, final LevelChunk chunk, final io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo) {
++        extractChunkData(buffer, chunk.getSections(), chunkPacketInfo);
++    }
++    private static void extractChunkData(final FriendlyByteBuf buffer, final LevelChunkSection[] sections, final io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo) {
+         int chunkSectionIndex = 0;
+-        for (LevelChunkSection section : chunk.getSections()) {
++        for (LevelChunkSection section : sections) {
+             section.write(buffer, chunkPacketInfo, chunkSectionIndex);
+             chunkSectionIndex++;
+             // Paper end - Anti-Xray - Add chunk packet info
+diff --git a/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java b/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
+index a656d4e..cccce51 100644
+--- a/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
+@@ -52,13 +52,17 @@ public record ClientboundLevelChunkWithLightPacket(int x, int z, ClientboundLeve
+         final @Nullable BitSet blockChangedLightSectionFilter,
+         final boolean modifyBlocks
+     ) {
+-        // Paper end - Anti-Xray
++        this(levelChunk, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter, modifyBlocks, null);
++    }
++    public ClientboundLevelChunkWithLightPacket(final LevelChunk levelChunk, final LevelLightEngine lightEngine,
++            final @Nullable BitSet skyChangedLightSectionFilter, final @Nullable BitSet blockChangedLightSectionFilter,
++            final boolean modifyBlocks, final net.minecraft.world.level.chunk.@Nullable LevelChunkSection[] contextualSections) {
+         ChunkPos chunkPos = levelChunk.getPos();
+         io.papermc.paper.antixray.ChunkPacketInfo<net.minecraft.world.level.block.state.BlockState> chunkPacketInfo = modifyBlocks ? levelChunk.getLevel().chunkPacketBlockController.getChunkPacketInfo(levelChunk) : null; // Paper - Anti-Xray
+         this(
+             chunkPos.x(),
+             chunkPos.z(),
+-            new ClientboundLevelChunkPacketData(levelChunk, chunkPacketInfo), // Paper - Anti-Xray
++            new ClientboundLevelChunkPacketData(levelChunk, chunkPacketInfo, contextualSections), // Paper - Anti-Xray
+             new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter)
+         );
+         // Paper start - Anti-Xray - Modify blocks
+diff --git a/net/minecraft/network/protocol/game/ClientboundSectionBlocksUpdatePacket.java b/net/minecraft/network/protocol/game/ClientboundSectionBlocksUpdatePacket.java
+index a66d8fe..6155b62 100644
+--- a/net/minecraft/network/protocol/game/ClientboundSectionBlocksUpdatePacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundSectionBlocksUpdatePacket.java
+@@ -82,6 +82,21 @@ public class ClientboundSectionBlocksUpdatePacket implements Packet<ClientGamePa
+         listener.handleChunkBlocksUpdate(this);
+     }
+ 
++    private ClientboundSectionBlocksUpdatePacket(SectionPos sectionPos, short[] positions, BlockState[] states) {
++        this.sectionPos=sectionPos;this.positions=positions;this.states=states;
++    }
++    public ClientboundSectionBlocksUpdatePacket rzmcProject(java.util.function.BiFunction<BlockPos,BlockState,BlockState> mapper) {
++        BlockState[] projected=null;
++        BlockPos.MutableBlockPos cursor=new BlockPos.MutableBlockPos();
++        for(int i=0;i<this.positions.length;i++){
++            short packed=this.positions[i];
++            cursor.set(this.sectionPos.relativeToBlockX(packed),this.sectionPos.relativeToBlockY(packed),this.sectionPos.relativeToBlockZ(packed));
++            BlockState state=mapper.apply(cursor,this.states[i]);
++            if(state!=this.states[i]){if(projected==null)projected=this.states.clone();projected[i]=state;}
++        }
++        return projected==null?this:new ClientboundSectionBlocksUpdatePacket(this.sectionPos,this.positions,projected);
++    }
++
+     public void runUpdates(final BiConsumer<BlockPos, BlockState> updateFunction) {
+         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+ 
+diff --git a/net/minecraft/server/network/PlayerChunkSender.java b/net/minecraft/server/network/PlayerChunkSender.java
+index 196c01f..491e89b 100644
+--- a/net/minecraft/server/network/PlayerChunkSender.java
++++ b/net/minecraft/server/network/PlayerChunkSender.java
+@@ -81,7 +81,8 @@ public class PlayerChunkSender {
+     public static void sendChunk(final ServerGamePacketListenerImpl connection, final ServerLevel level, final LevelChunk chunk) { // Paper - rewrite chunk system - public
+         // Paper start - Anti-Xray
+         final boolean shouldModify = level.chunkPacketBlockController.shouldModify(connection.player, chunk);
+-        connection.send(new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null, shouldModify));
++        final var contextualSections=connection.rzmcPrepareContextualChunk(level,chunk,shouldModify);
++        connection.send(new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null, shouldModify, contextualSections));
+         // Paper end - Anti-Xray
+         // Paper start - PlayerChunkLoadEvent
+         if (io.papermc.paper.event.packet.PlayerChunkLoadEvent.getHandlerList().getRegisteredListeners().length > 0) {
+diff --git a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+index f3737e4..b744274 100644
+--- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+@@ -345,28 +345,30 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+     }
+ 
+     public void send(final Packet<?> packet, final @Nullable ChannelFutureListener listener) {
++        final Packet<?> outgoing = packet != null && this instanceof ServerGamePacketListenerImpl game
++            ? game.rzmcProjectContextualPacket(packet, this.server.isSameThread()) : packet;
+         // CraftBukkit start
+-        if (packet == null) {
++        if (outgoing == null) {
+             return;
+-        } else if (packet instanceof net.minecraft.network.protocol.game.ClientboundSetDefaultSpawnPositionPacket defaultSpawnPositionPacket && this instanceof ServerGamePacketListenerImpl serverGamePacketListener) {
++        } else if (outgoing instanceof net.minecraft.network.protocol.game.ClientboundSetDefaultSpawnPositionPacket defaultSpawnPositionPacket && this instanceof ServerGamePacketListenerImpl serverGamePacketListener) {
+             final var respawnData = defaultSpawnPositionPacket.respawnData();
+             final var targetLevel = this.server.getLevel(respawnData.dimension());
+             // RZMC - use the target dimension, not the receiving player's current world.
+             serverGamePacketListener.player.compassTarget = org.bukkit.craftbukkit.util.CraftLocation.toBukkit(respawnData.pos(), targetLevel == null ? (org.bukkit.World) null : targetLevel.getWorld());
+         }
+         // CraftBukkit end
+-        if (packet.isTerminal()) {
++        if (outgoing.isTerminal()) {
+             this.close();
+         }
+ 
+         boolean flush = !this.suspendFlushingOnServerThread || !this.server.isSameThread();
+ 
+         try {
+-            this.connection.send(packet, listener, flush);
++            this.connection.send(outgoing, listener, flush);
+         } catch (Throwable t) {
+             CrashReport report = CrashReport.forThrowable(t, "Sending packet");
+             CrashReportCategory category = report.addCategory("Packet being sent");
+-            category.setDetail("Packet class", () -> packet.getClass().getCanonicalName());
++            category.setDetail("Packet class", () -> outgoing.getClass().getCanonicalName());
+             throw new ReportedException(report);
+         }
+     }
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 3cc8c6d..f4c2b28 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -294,6 +294,20 @@ public class ServerGamePacketListenerImpl
+     private double vehicleLastGoodY;
+     private double vehicleLastGoodZ;
+     private @Nullable Vec3 awaitingPositionFromClient;
++    private io.papermc.paper.antixray.NativeContextualProjection rzmcContextualProjection;
++    public net.minecraft.world.level.chunk.LevelChunkSection[] rzmcPrepareContextualChunk(ServerLevel level, net.minecraft.world.level.chunk.LevelChunk chunk, boolean baseline) {
++        if(!baseline||!io.papermc.paper.antixray.NativeContextualProjection.enabled(this.player))return null;
++        if(this.rzmcContextualProjection==null)this.rzmcContextualProjection=new io.papermc.paper.antixray.NativeContextualProjection();
++        return this.rzmcContextualProjection.prepareChunk(this.player,level,chunk,baseline);
++    }
++    public Packet<?> rzmcProjectContextualPacket(Packet<?> packet,boolean ownerThread) {
++        if(!io.papermc.paper.antixray.NativeContextualProjection.enabled(this.player)
++            ||!io.papermc.paper.antixray.NativeContextualProjection.relevant(packet))return packet;
++        // Do not mutate projection state from an asynchronously sending plugin.
++        if(!ownerThread)return new io.papermc.paper.antixray.NativeContextualProjection().filter(this.player,packet,false);
++        if(this.rzmcContextualProjection==null)this.rzmcContextualProjection=new io.papermc.paper.antixray.NativeContextualProjection();
++        return this.rzmcContextualProjection.filter(this.player,packet,true);
++    }
+     private int awaitingTeleport;
+     private int awaitingTeleportTime;
+     private boolean clientIsFloating;
+@@ -467,6 +481,7 @@ public class ServerGamePacketListenerImpl
+ 
+     @Override
+     public void tick() {
++        if(this.rzmcContextualProjection!=null)this.rzmcContextualProjection.tick(this.player);
+         if (this.rzmcMenuResync != null && this.rzmcMenuResync.take(this.player.containerMenu)
+             != org.purpurmc.purpur.network.NativeMenuResync.Decision.NONE) {
+             this.player.containerMenu.sendAllDataToRemote();

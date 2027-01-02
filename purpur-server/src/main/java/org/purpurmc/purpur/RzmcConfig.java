@@ -15,13 +15,15 @@ import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 public final class RzmcConfig {
+    private static final String CONTEXTUAL_XRAY = "settings.security.contextual-anti-xray";
     private static final String BAD_PACKETS = "settings.security.native-bad-packets";
     private static final String FAST_USE = "settings.security.native-fast-use";
     private static final String GHOST_ITEM = "settings.security.native-ghost-item";
     private static final String INSTANT_DELAY = "settings.security.instant-use-delay-ticks";
     private static final String COOLDOWNS = "settings.security.projectile-cooldowns";
-    private static final List<String> LEGACY_PATHS = List.of(BAD_PACKETS, FAST_USE, INSTANT_DELAY, COOLDOWNS, GHOST_ITEM);
+    private static final List<String> LEGACY_PATHS = List.of(BAD_PACKETS, FAST_USE, INSTANT_DELAY, COOLDOWNS, GHOST_ITEM, CONTEXTUAL_XRAY);
 
+    public static volatile boolean rzmcContextualAntiXray = true;
     public static volatile boolean rzmcNativeBadPackets = true;
     public static boolean rzmcNativeFastUse = true;
     public static boolean rzmcNativeGhostItem = true;
@@ -114,6 +116,7 @@ public final class RzmcConfig {
             next.addDefault("settings.world-height.migration-preflight.target-height", 448);
             next.addDefault("settings.worldgen.remove-floating-terrain-blocks", false);
             next.addDefault("settings.worldgen.max-candidate-chunks", 16384);
+            next.addDefault(CONTEXTUAL_XRAY, true);
             next.addDefault(BAD_PACKETS, true);
             next.addDefault(FAST_USE, true);
             next.addDefault(GHOST_ITEM, true);
@@ -146,6 +149,7 @@ public final class RzmcConfig {
             rzmcCreativePlacementDelayTicks = Math.clamp(next.getInt("settings.security.creative-block-placement-delay-ticks", 1), 1, 1200);
             rzmcInstantUseDelayTicks = Math.clamp(next.getInt(INSTANT_DELAY, 4), 1, 1200);
             rzmcProjectileCooldownOverrides = Map.copyOf(overrides);
+            rzmcContextualAntiXray = next.getBoolean(CONTEXTUAL_XRAY, true);
             rzmcNativeBadPackets = next.getBoolean(BAD_PACKETS, true);
             rzmcRemoveFloatingTerrain = next.getBoolean("settings.worldgen.remove-floating-terrain-blocks", false);
             rzmcWorldGenEnabled = next.getBoolean("settings.worldgen.enabled", true);
