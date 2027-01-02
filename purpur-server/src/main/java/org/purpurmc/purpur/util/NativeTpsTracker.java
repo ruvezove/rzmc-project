@@ -12,6 +12,7 @@ public final class NativeTpsTracker {
     private final Window fiveMinutes = new Window(TimeUnit.MINUTES.toNanos(5));
     private final Window fifteenMinutes = new Window(TimeUnit.MINUTES.toNanos(15));
     private Snapshot snapshot;
+    private long snapshotInterval;
 
     public void add(TickTime tick) {
         fiveSeconds.add(tick);
@@ -24,7 +25,10 @@ public final class NativeTpsTracker {
     public void invalidate() { snapshot = null; }
 
     public Snapshot snapshot(long tickInterval) {
-        if (snapshot == null) snapshot = current(tickInterval);
+        if (snapshot == null || snapshotInterval != tickInterval) {
+            snapshot = current(tickInterval);
+            snapshotInterval = tickInterval;
+        }
         return snapshot;
     }
 
