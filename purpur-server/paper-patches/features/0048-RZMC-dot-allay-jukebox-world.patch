@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 2 Jan 2027 05:00:07 +0500
+Subject: [PATCH] RZMC v1.40: Validate allay jukebox world
+
+---
+ src/main/java/org/bukkit/craftbukkit/entity/CraftAllay.java | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftAllay.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftAllay.java
+index dc87bacd4..c23a27075 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftAllay.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftAllay.java
+@@ -59,6 +59,7 @@ public class CraftAllay extends CraftCreature implements org.bukkit.entity.Allay
+     @Override
+     public void startDancing(Location location) {
+         Preconditions.checkArgument(location != null, "location cannot be null");
++        Preconditions.checkArgument(this.getWorld().equals(location.getWorld()), "Jukebox must be in same world");
+         Preconditions.checkArgument(location.getBlock().getType() == Material.JUKEBOX, "The Block at the location needs to be a jukebox");
+         this.getHandle().setJukeboxPlaying(CraftLocation.toBlockPos(location), true);
+     }
