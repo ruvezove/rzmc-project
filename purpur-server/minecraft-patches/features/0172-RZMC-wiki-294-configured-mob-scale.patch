@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RZMC Local Build <build@rzmc.invalid>
+Date: Sat, 02 Jan 2027 16:34:57 +0500
+Subject: [PATCH] RZMC v1.46: Apply configured scale to eight missing mob types
+
+---
+ net/minecraft/world/entity/animal/cow/MushroomCow.java              | 1 +
+ net/minecraft/world/entity/animal/fish/Cod.java                     | 1 +
+ net/minecraft/world/entity/animal/fish/Pufferfish.java              | 1 +
+ net/minecraft/world/entity/animal/fish/Salmon.java                  | 1 +
+ net/minecraft/world/entity/animal/fish/TropicalFish.java            | 1 +
+ net/minecraft/world/entity/animal/goat/Goat.java                    | 6 ++++++
+ net/minecraft/world/entity/animal/squid/GlowSquid.java              | 1 +
+ net/minecraft/world/entity/npc/wanderingtrader/WanderingTrader.java | 1 +
+ 8 files changed, 13 insertions(+)
+
+diff --git a/net/minecraft/world/entity/animal/cow/MushroomCow.java b/net/minecraft/world/entity/animal/cow/MushroomCow.java
+index be5425c..d8f7d38 100644
+--- a/net/minecraft/world/entity/animal/cow/MushroomCow.java
++++ b/net/minecraft/world/entity/animal/cow/MushroomCow.java
+@@ -91,6 +91,7 @@ public class MushroomCow extends AbstractCow implements Shearable {
+     @Override
+     public void initAttributes() {
+         this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(this.level().purpurConfig.mooshroomMaxHealth);
++        this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.SCALE).setBaseValue(this.level().purpurConfig.mooshroomScale);
+     }
+     // Purpur end - Configurable entity base attributes
+
+diff --git a/net/minecraft/world/entity/animal/fish/Cod.java b/net/minecraft/world/entity/animal/fish/Cod.java
+index 7d4bfca..5213d68 100644
+--- a/net/minecraft/world/entity/animal/fish/Cod.java
++++ b/net/minecraft/world/entity/animal/fish/Cod.java
+@@ -29,6 +29,7 @@ public class Cod extends AbstractSchoolingFish {
+     @Override
+     public void initAttributes() {
+         this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(this.level().purpurConfig.codMaxHealth);
++        this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.SCALE).setBaseValue(this.level().purpurConfig.codScale);
+     }
+     // Purpur end - Configurable entity base attributes
+
+diff --git a/net/minecraft/world/entity/animal/fish/Pufferfish.java b/net/minecraft/world/entity/animal/fish/Pufferfish.java
+index 9e49a65..399c965 100644
+--- a/net/minecraft/world/entity/animal/fish/Pufferfish.java
++++ b/net/minecraft/world/entity/animal/fish/Pufferfish.java
+@@ -63,6 +63,7 @@ public class Pufferfish extends AbstractFish {
+     @Override
+     public void initAttributes() {
+         this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(this.level().purpurConfig.pufferfishMaxHealth);
++        this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.SCALE).setBaseValue(this.level().purpurConfig.pufferfishScale);
+     }
+     // Purpur end - Configurable entity base attributes
+
+diff --git a/net/minecraft/world/entity/animal/fish/Salmon.java b/net/minecraft/world/entity/animal/fish/Salmon.java
+index fcf3347..837f2f6 100644
+--- a/net/minecraft/world/entity/animal/fish/Salmon.java
++++ b/net/minecraft/world/entity/animal/fish/Salmon.java
+@@ -62,6 +62,7 @@ public class Salmon extends AbstractSchoolingFish {
+     @Override
+     public void initAttributes() {
+         this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(this.level().purpurConfig.salmonMaxHealth);
++        this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.SCALE).setBaseValue(this.level().purpurConfig.salmonScale);
+     }
+     // Purpur end - Configurable entity base attributes
+
+diff --git a/net/minecraft/world/entity/animal/fish/TropicalFish.java b/net/minecraft/world/entity/animal/fish/TropicalFish.java
+index adb530b..b9bf3dd 100644
+--- a/net/minecraft/world/entity/animal/fish/TropicalFish.java
++++ b/net/minecraft/world/entity/animal/fish/TropicalFish.java
+@@ -93,6 +93,7 @@ public class TropicalFish extends AbstractSchoolingFish {
+     @Override
+     public void initAttributes() {
+         this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(this.level().purpurConfig.tropicalFishMaxHealth);
++        this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.SCALE).setBaseValue(this.level().purpurConfig.tropicalFishScale);
+     }
+     // Purpur end - Configurable entity base attributes
+
+diff --git a/net/minecraft/world/entity/animal/goat/Goat.java b/net/minecraft/world/entity/animal/goat/Goat.java
+index b80f77a..121ba25 100644
+--- a/net/minecraft/world/entity/animal/goat/Goat.java
++++ b/net/minecraft/world/entity/animal/goat/Goat.java
+@@ -95,6 +95,12 @@ public class Goat extends Animal {
+         this.setPathfindingMalus(PathType.ON_TOP_OF_POWDER_SNOW, -1.0F);
+     }
+
++    @Override
++    public void initAttributes() {
++        super.initAttributes();
++        this.getAttribute(Attributes.SCALE).setBaseValue(this.level().purpurConfig.goatScale);
++    }
++
+     public ItemStack createHorn() {
+         RandomSource random = RandomSource.createThreadLocalInstance(this.getUUID().hashCode());
+         TagKey<Instrument> key = this.isScreamingGoat() ? InstrumentTags.SCREAMING_GOAT_HORNS : InstrumentTags.REGULAR_GOAT_HORNS;
+diff --git a/net/minecraft/world/entity/animal/squid/GlowSquid.java b/net/minecraft/world/entity/animal/squid/GlowSquid.java
+index 079d7df..05983a2 100644
+--- a/net/minecraft/world/entity/animal/squid/GlowSquid.java
++++ b/net/minecraft/world/entity/animal/squid/GlowSquid.java
+@@ -55,6 +55,7 @@ public class GlowSquid extends Squid {
+     @Override
+     public void initAttributes() {
+         this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(this.level().purpurConfig.glowSquidMaxHealth);
++        this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.SCALE).setBaseValue(this.level().purpurConfig.glowSquidScale);
+     }
+     // Purpur end - Configurable entity base attributes
+
+diff --git a/net/minecraft/world/entity/npc/wanderingtrader/WanderingTrader.java b/net/minecraft/world/entity/npc/wanderingtrader/WanderingTrader.java
+index 8f67a2e..b224788 100644
+--- a/net/minecraft/world/entity/npc/wanderingtrader/WanderingTrader.java
++++ b/net/minecraft/world/entity/npc/wanderingtrader/WanderingTrader.java
+@@ -88,6 +88,7 @@ public class WanderingTrader extends AbstractVillager implements Consumable.Over
+     @Override
+     public void initAttributes() {
+         this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(this.level().purpurConfig.wanderingTraderMaxHealth);
++        this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.SCALE).setBaseValue(this.level().purpurConfig.wanderingTraderScale);
+         this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.TEMPT_RANGE).setBaseValue(this.level().purpurConfig.wanderingTraderTemptRange); // Purpur - Villagers follow emerald blocks
+     }
+     // Purpur end - Configurable entity base attributes
