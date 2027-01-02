@@ -63,3 +63,7 @@
 - Added optional offline-mode admission with the pinned AuthMe Reloaded release, mandatory password authentication and live configuration checks. Public forwarding remains unavailable until the local test account is provisioned and required security settings are active. Standard online-mode is unchanged. Paperclip and plugin builds passed; 117 isolated regression assertions passed. Authenticated external gameplay has not yet been verified.
 
 **BugFix v0.15:** Always display the operator responsibility warning on plugin enable and every game transport start request. Existing admission and transport policies are unchanged. Java 25 source compilation and 117 offline regression assertions passed.
+
+## RZMC v1.40 playit v0.16
+
+- Dedicated adapter commands are enabled on installation; the two obsolete configuration flags are no longer required. Autostart remains off by default. The handoff readiness check and independent native game admission policy are preserved; the redundant immediate start check was removed. This does not enable unprotected offline-mode.

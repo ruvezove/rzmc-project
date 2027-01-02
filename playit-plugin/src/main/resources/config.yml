@@ -1,9 +1,3 @@
-# Default disabled. The adapter never automatically creates or starts a provider.
-enabled: false
-
-# Additional opt-in for the reviewed experimental loopback test only.
-# This is NOT proof of policy compatibility. Core validates actual server policy.
-allow-experimental-loopback-test: false
-
-# Явный автозапуск игрового транспорта после готовности сервера.
+# Installation of this dedicated adapter enables commands.
+# The transport starts only on an explicit command or configured autostart.
 autostart: false

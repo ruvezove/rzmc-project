@@ -32,7 +32,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
         getLogger().warning(TUNNEL_WARNING);
         saveDefaultConfig();
         session = new StatusProbe(this, getServer().getServicesManager(),
-            getConfig().getBoolean("enabled", false));
+            true);
         control = new OwnedProviderControl<>(this, getServer().getServicesManager(),
             () -> ExperimentalPlayitTunnelService.create(getServer()), ExperimentalPlayitTunnelService::start);
         enrollment = new EnrollmentControl<>(() -> ExperimentalPlayitEnrollment.create(getServer()),
@@ -162,15 +162,13 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
                 return true;
             }
 
-            boolean enabled = getConfig().getBoolean("enabled", false);
-            boolean testOptIn = getConfig().getBoolean("allow-experimental-loopback-test", false);
             if (args[0].equalsIgnoreCase("claim")) {
                 if (handoff != null) {
                     sender.sendMessage("Идёт переключение на игровой агент.");
                     return true;
                 }
                 EnrollmentControl.State state = enrollment.claim((ConsoleCommandSender) sender,
-                    enabled, testOptIn, true, TestPolicy.enrollmentEligible(getServer()), control.canBeginEnrollment());
+                    true, true, true, TestPolicy.enrollmentEligible(getServer()), control.canBeginEnrollment());
                 sender.sendMessage("Регистрация Playit: " + state.name());
             } else {
                 requestGameStart(sender);
@@ -303,7 +301,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
     /** Control session is stopped first; actual game policy is rechecked before starting. */
     private void requestGameStart(CommandSender sender) {
         sender.sendMessage(TUNNEL_WARNING);
-        if (!gameStartAllowed()) {
+        if (!canBeginGameHandoff()) {
             sender.sendMessage("Игровой транспорт Playit: START_BLOCKED");
             if (!getServer().getOnlineMode() && !ExperimentalPlayitTunnelService.gameAdmissionReady(getServer())) {
                 sender.sendMessage("Offline-mode: требуется активный AuthMe и зарегистрированный игрок из белого списка.");
@@ -329,7 +327,7 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
         }
         final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
         handoff = getServer().getScheduler().runTaskTimer(this, () -> {
-            if (!gameStartAllowed() || System.nanoTime() >= deadline) {
+            if (!canBeginGameHandoff() || System.nanoTime() >= deadline) {
                 cancelHandoff();
                 sender.sendMessage("Игровой транспорт Playit: HANDOFF_BLOCKED_OR_TIMED_OUT");
             } else if (enrollment.canStartTransport()) {
@@ -340,18 +338,12 @@ public final class PlayitStatusPlugin extends JavaPlugin implements Listener {
         sender.sendMessage("Игровой транспорт Playit: HANDOFF_PENDING");
     }
 
-    private boolean gameStartAllowed() {
+    private boolean canBeginGameHandoff() {
         return isEnabled() && control != null && enrollment != null && session != null
-            && getConfig().getBoolean("enabled", false)
-            && getConfig().getBoolean("allow-experimental-loopback-test", false)
             && TestPolicy.eligible(getServer());
     }
 
     private void startGameNow(CommandSender sender) {
-        if (!gameStartAllowed()) {
-            sender.sendMessage("Игровой транспорт Playit: START_BLOCKED");
-            return;
-        }
         StatusProbe.State state = control.start(true, true, true, true);
         if (state == StatusProbe.State.START_REQUESTED ||
                 (state == StatusProbe.State.START_BLOCKED && control.hasOwnedProvider())) {

@@ -1,10 +1,10 @@
 # RZMC Playit adapter (Phase 3, experimental)
 
-Version 0.13-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
+Version 0.16-SNAPSHOT; Bukkit API 26.3; Java 25. This is an original plugin adapter to the RZMC **experimental** core service. It is not a standalone Playit agent and is not proven ready for production. The pinned identified MIT-licensed companion is `806f8b0ddeb05b20cf0904c45ef2efff1fb82a5e`; the actual companion/core implementation and license are managed by the matching child kernel, not bundled in this plugin.
 
 ## Configuration and ownership
 
-- Both `enabled: false` and `allow-experimental-loopback-test: false` are default. No factory, provider registration, claim, credential access, networking or start action occurs at plugin enable. Changes require the owner's normal isolated test-server startup, not reload while a worker is active.
+- In the dedicated Playit branch, installing this adapter enables command access without the two legacy configuration flags. No transport or enrollment begins at plugin enable. Autostart remains off by default; the actual native admission and handoff policies still apply.
 - The plugin compiles against the canonical core classes `org.rzmc.playit.api.PlayitTunnelService`, `org.rzmc.playit.internal.ExperimentalPlayitTunnelService` and `org.rzmc.playit.internal.ExperimentalPlayitEnrollment`. They are compileOnly and must be present in the matching child kernel. Do not install this plugin into a kernel missing these classes.
 - The game-transport policy requires actual online-mode, whitelist enabled and enforced, a specific loopback listener, a valid existing server port, and a non-stopping server. Local-console enrollment alone is independent of game authentication; it cannot start or accept game connections. The adapter and core both independently check the actual policy. An explicit owner-reviewed acknowledgement is needed per management action; it is an assertion of owner review, not proof of compatibility.
 - Java Minecraft only, fixed server listener, no arbitrary custom routes. Playit itself handles accounts, allocation and quotas. No fake registration, identity or connection state is inferred.
